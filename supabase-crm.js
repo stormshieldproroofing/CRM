@@ -148,7 +148,7 @@ async function loadAllFromSupabase() {
     const [{ data: deps }, { data: exps }, { data: files }, { data: chk }] = await Promise.all([
       sb.from('deposits').select('*').in('job_id', ids),
       sb.from('expenses').select('*').in('job_id', ids),
-      sb.from('job_files').select('*').in('job_id', ids),
+      selectAllPaged(() => sb.from('job_files').select('*').in('job_id', ids).order('id')),
       sb.from('stage_checklist_done').select('*').in('job_id', ids),
     ]);
     // Signed URLs for these files (and photo thumbnails). Photos stored in
@@ -159,8 +159,18 @@ async function loadAllFromSupabase() {
     const urlMap = {};
     if(allPaths.length){
       try {
-        const { data: signed } = await sb.storage.from('job-files').createSignedUrls(allPaths, 60*60*24*7);
-        (signed || []).forEach(s => { if(s && s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
+        // Supabase rejects a signing request with more than 1000 paths (the whole
+        // batch fails and every file loses its link), so sign in smaller batches.
+        const SIGN_BATCH = 500;
+        const batches = [];
+        for(let i = 0; i < allPaths.length; i += SIGN_BATCH) batches.push(allPaths.slice(i, i + SIGN_BATCH));
+        await Promise.all(batches.map(async batch => {
+          try {
+            const { data: signed, error } = await sb.storage.from('job-files').createSignedUrls(batch, 60*60*24*7);
+            if(error) console.warn('signed url batch failed', error.message || error);
+            (signed || []).forEach(s => { if(s && s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
+          } catch(e){ console.warn('signed url batch failed', e); }
+        }));
       } catch(e){ console.warn('signed url batch failed', e); }
     }
     if(r2Paths.length && window.crmPhotos){
@@ -479,6 +489,21 @@ async function selectAllIds(table) {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await sb.from(table).select('id').range(from, from + PAGE - 1);
     if (error) return { data: null, error };
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return { data: out, error: null };
+}
+
+// Run a query page by page. Supabase returns at most 1000 rows per request, so a
+// plain select silently drops anything past that. `makeQuery` must build a fresh,
+// consistently ordered query each call.
+async function selectAllPaged(makeQuery) {
+  const out = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await makeQuery().range(from, from + PAGE - 1);
+    if (error) return { data: out.length ? out : null, error };
     out.push(...(data || []));
     if (!data || data.length < PAGE) break;
   }
