@@ -8906,7 +8906,7 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
                 <span onclick="expEditOpen(${e.origIdx})" style="font-size:11px;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer" title="Click to edit · ${e.desc||cat}">${e.desc||cat}${e.teamMemberName && !(e.desc||'').includes(e.teamMemberName) ? `<span style="opacity:.75"> · ${escapeHtml(e.teamMemberName)}</span>` : ''}</span>
                 <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
                   ${(e._src==='pm' && e.paid) ? `<button onclick="printPmFeeReceipt(openJobId)" title="Print PM fee payment receipt" aria-label="Print PM fee payment receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(232,121,249,0.35);background:rgba(232,121,249,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#E879F9;padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>` : ''}
-                  ${e.invoiceFile ? `<button onclick="openExpenseInvoice(${e.origIdx})" title="Preview receipt / invoice: ${escapeHtml(e.invoiceFile.name||'receipt')}" aria-label="Preview attached receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(77,157,224,0.3);background:rgba(77,157,224,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--brand-light);padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5"/></svg></button>` : ''}
+                  ${e.invoiceFile ? `<button onclick="openExpenseInvoice(${e.origIdx})" title="Preview receipt / invoice: ${escapeHtml(e.invoiceFile.name||'receipt')}" aria-label="View attached receipt" style="width:30px;height:26px;border-radius:6px;border:1px solid rgba(77,157,224,0.55);background:rgba(77,157,224,0.2);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#8CC8FF;padding:0;flex-shrink:0"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5"/></svg></button>` : ''}
                   <span style="font-size:11px;font-weight:600;color:${isReturn?'var(--success)':'var(--brand)'}">${isReturn?'−':''}$${fmtExp(e.amount)}</span>
                   ${!isReturn ? `<span onclick="expTogglePaid(${e.origIdx})" title="${e.paid===false?'Marked UNPAID — held from Zoho. Tap to mark paid.':'Paid — syncs to Zoho. Tap to mark unpaid.'}" style="font-size:8px;font-weight:800;letter-spacing:0.3px;padding:2px 6px;border-radius:999px;cursor:pointer;border:1px solid ${e.paid===false?'rgba(251,191,36,0.5)':'rgba(52,211,153,0.5)'};background:${e.paid===false?'rgba(251,191,36,0.12)':'rgba(52,211,153,0.12)'};color:${e.paid===false?'#FBBF24':'#34D399'}">${e.paid===false?'UNPAID':'PAID'}</span>` : ''}
                   <button onclick="expDelete(${e.origIdx})" title="Remove" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(248,113,113,0.25);background:rgba(248,113,113,0.06);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--danger);padding:0;transition:background 0.1s" onmouseover="this.style.background='rgba(248,113,113,0.18)'" onmouseout="this.style.background='rgba(248,113,113,0.06)'">${svgTrashE}</button>
@@ -27306,74 +27306,218 @@ function jobFileIsImage(f){
 // ── PREVIEW ───────────────────────────────────────────────────────────────────
 // In-page overlay rather than a popup, so it can't be blocked. Works for PDFs
 // and images; anything else falls back to a download link.
+// One browser-history entry is held while a preview is open, so the phone's
+// back gesture / back button closes the preview instead of leaving the CRM.
+const __fpHist = { pushed:false, ignore:false };
+window.addEventListener('popstate', () => {
+  if(__fpHist.ignore){ __fpHist.ignore = false; return; }
+  if(!__fpHist.pushed) return;
+  __fpHist.pushed = false;
+  document.querySelectorAll('#filePreviewOverlay').forEach(o => { if(o.__fpClose) o.__fpClose(true); else o.remove(); });
+});
 async function previewStoredFile(f, title){
   if(!f){ toast('File not found'); return; }
   const esc = window.escapeHtml || (s=>String(s==null?'':s));
   const overlay = document.createElement('div');
   overlay.id = 'filePreviewOverlay';
-  document.getElementById('filePreviewOverlay')?.remove();
+  document.querySelectorAll('#filePreviewOverlay').forEach(o => { if(o.__fpClose) o.__fpClose(true); else o.remove(); });
   const phone = window.matchMedia && window.matchMedia('(max-width:760px)').matches;
   overlay.style.cssText = phone
     ? 'position:fixed;inset:0;background:#0A0D13;z-index:600;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom)'
     : 'position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:600;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px';
-  const btn = 'background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:8px 12px;border-radius:8px;text-decoration:none;white-space:nowrap';
+  const btn = 'height:40px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:13px;font-weight:600;font-family:inherit;padding:0 12px;border-radius:10px;text-decoration:none;white-space:nowrap;cursor:pointer';
+  const sq = btn + ';width:40px;padding:0;font-size:20px;line-height:1';
+  const ic = d => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const dlIcon = ic('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>');
+  const backBtn = `<button id="fpClose" type="button" aria-label="Back to CRM" style="${btn};padding:0 12px 0 8px">${ic('<polyline points="15 18 9 12 15 6"/>')}Back</button>`;
+  const xBtn = `<button id="fpClose" type="button" aria-label="Close" style="${sq}">×</button>`;
   overlay.innerHTML = `
-    <div style="width:${phone?'100%':'min(1000px,94vw)'};box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:${phone?'0 12px 8px':'0 0 8px'}">
+    <div style="width:${phone?'100%':'min(1000px,94vw)'};box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:${phone?'0 10px 8px':'0 0 8px'}">
+      ${phone ? backBtn : ''}
       <div style="flex:1;min-width:0;color:#fff;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title || f.name || 'File')}</div>
-      <a id="fpDl" href="#" download target="_blank" rel="noopener" style="${btn}">Download</a>
-      <button id="fpClose" aria-label="Close" style="width:40px;height:40px;flex:none;border-radius:12px;border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:20px;line-height:1">×</button>
+      <button id="fpZoomOut" type="button" aria-label="Zoom out" title="Zoom out" style="${sq};display:none" disabled>−</button>
+      <button id="fpZoomIn" type="button" aria-label="Zoom in" title="Zoom in" style="${sq};display:none">+</button>
+      <a id="fpDl" href="#" role="button" aria-label="Download" title="Download" style="${phone?sq:btn}">${dlIcon}${phone?'':'Download'}</a>
+      ${phone ? '' : xBtn}
     </div>
     <div id="fpBody" style="width:${phone?'100%':'min(1000px,94vw)'};${phone?'flex:1;min-height:0':'height:84vh;border-radius:8px'};background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center">
       <div style="color:#666;font-size:13px;font-family:sans-serif">Loading…</div>
     </div>`;
   document.body.appendChild(overlay);
-  const close = ()=>{ overlay.remove(); document.removeEventListener('keydown', onKey); };
+  let objUrl = null;
   const onKey = e => { if(e.key === 'Escape') close(); };
+  function close(fromPop){
+    if(!overlay.__fpClose) return;
+    overlay.__fpClose = null;
+    overlay.remove();
+    document.removeEventListener('keydown', onKey);
+    if(objUrl){ const u = objUrl; setTimeout(()=>URL.revokeObjectURL(u), 1000); }
+    // Give the history entry back unless another preview (‹ › nav) took over.
+    if(fromPop !== true) setTimeout(() => {
+      if(__fpHist.pushed && !document.getElementById('filePreviewOverlay')){
+        __fpHist.pushed = false; __fpHist.ignore = true;
+        try { history.back(); } catch(e){ __fpHist.ignore = false; }
+      }
+    }, 0);
+  }
+  overlay.__fpClose = close;
+  if(!__fpHist.pushed){ try { history.pushState({ fpv:1 }, ''); __fpHist.pushed = true; } catch(e){} }
   document.addEventListener('keydown', onKey);
-  overlay.querySelector('#fpClose').addEventListener('click', close);
+  overlay.querySelector('#fpClose').addEventListener('click', () => close());
   overlay.addEventListener('click', e=>{ if(e.target === overlay) close(); });
 
-  const url = await jobFileUrl(f);
   const body = overlay.querySelector('#fpBody');
+  const dl = overlay.querySelector('#fpDl');
+  const zIn = overlay.querySelector('#fpZoomIn'), zOut = overlay.querySelector('#fpZoomOut');
+
+  // ── Zoom: + / − buttons, pinch, and double-tap (or double-click) ──
+  const Z_MAX = 5;
+  let zoom = 1, applyZoom = null;
+  function setZoom(z, cx, cy){
+    if(!applyZoom) return;
+    z = Math.min(Z_MAX, Math.max(1, z));
+    if(Math.abs(z - zoom) < 0.001) return;
+    const r = body.getBoundingClientRect();
+    if(cx == null){ cx = r.width/2; cy = r.height/2; }
+    const fx = (body.scrollLeft + cx) / (body.scrollWidth || 1), fy = (body.scrollTop + cy) / (body.scrollHeight || 1);
+    zoom = z; applyZoom(z);
+    body.scrollLeft = fx * body.scrollWidth - cx;
+    body.scrollTop  = fy * body.scrollHeight - cy;
+    zOut.disabled = z <= 1.001; zIn.disabled = z >= Z_MAX - 0.001;
+    zOut.style.opacity = zOut.disabled ? '.4' : ''; zIn.style.opacity = zIn.disabled ? '.4' : '';
+  }
+  function enableZoom(fn){
+    applyZoom = fn;
+    zIn.style.display = zOut.style.display = 'inline-flex'; zOut.style.opacity = '.4';
+    body.style.touchAction = 'pan-x pan-y';
+    zIn.addEventListener('click', e => { e.stopPropagation(); setZoom(zoom * 1.5); });
+    zOut.addEventListener('click', e => { e.stopPropagation(); setZoom(zoom / 1.5); });
+    const rel = (x, y) => { const r = body.getBoundingClientRect(); return [x - r.left, y - r.top]; };
+    const toggle = (x, y) => { const p = rel(x, y); setZoom(zoom > 1.05 ? 1 : 2.5, p[0], p[1]); };
+    let pinch = null, lastTap = 0, moved = false, lastToggle = 0;
+    const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    body.addEventListener('touchstart', e => {
+      moved = false;
+      if(e.touches.length === 2) pinch = { d: dist(e.touches) || 1, z: zoom };
+    }, { passive:true });
+    body.addEventListener('touchmove', e => {
+      moved = true;
+      if(pinch && e.touches.length === 2){
+        e.preventDefault();
+        const p = rel((e.touches[0].clientX + e.touches[1].clientX)/2, (e.touches[0].clientY + e.touches[1].clientY)/2);
+        setZoom(pinch.z * dist(e.touches) / pinch.d, p[0], p[1]);
+      }
+    }, { passive:false });
+    body.addEventListener('touchend', e => {
+      if(pinch){ if(e.touches.length < 2) pinch = null; lastTap = 0; return; }
+      if(moved || e.touches.length) return;
+      const now = Date.now(), t = e.changedTouches[0];
+      if(now - lastTap < 320){ lastTap = 0; lastToggle = now; e.preventDefault(); toggle(t.clientX, t.clientY); }
+      else lastTap = now;
+    });
+    body.addEventListener('dblclick', e => { if(Date.now() - lastToggle > 600) toggle(e.clientX, e.clientY); });
+    body.addEventListener('wheel', e => {
+      if(!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault(); const p = rel(e.clientX, e.clientY);
+      setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1/1.15), p[0], p[1]);
+    }, { passive:false });
+  }
+
+  const url = await jobFileUrl(f);
+  if(!document.body.contains(overlay)) return;
   if(!url){
+    dl.style.display = 'none';
     body.innerHTML = '<div style="color:#c0392b;font-size:13px;font-family:sans-serif;padding:20px;text-align:center">This file could not be loaded.<br><span style="color:#777;font-size:11px">It may have been uploaded before cloud sync was enabled, or removed from storage.</span></div>';
     return;
   }
-  overlay.querySelector('#fpDl').href = url;
-  overlay.querySelector('#fpDl').setAttribute('download', f.name || 'file');
+  // Fetch once: the same copy is shown, zoomed and saved, so Download never
+  // has to open the file in another window (no way back on the phone app).
+  const blobP = fetch(url).then(r => { if(!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
+  blobP.catch(()=>{});
+  dl.addEventListener('click', async e => {
+    e.preventDefault(); e.stopPropagation();
+    if(dl.__busy) return; dl.__busy = true; dl.style.opacity = '.5';
+    const name = f.name || 'file';
+    try {
+      const blob = await blobP;
+      const saveLink = () => {
+        const u = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(u), 4000);
+      };
+      let shared = false;
+      if(phone && navigator.share && navigator.canShare){
+        // Phone: the share sheet offers Save Image / Save to Files and returns to the CRM.
+        const file = new File([blob], name, { type: blob.type || f.type || 'application/octet-stream' });
+        if(navigator.canShare({ files:[file] })){
+          try { await navigator.share({ files:[file] }); shared = true; }
+          catch(err){ if(err && err.name === 'AbortError') shared = true; }
+        }
+      }
+      if(!shared) saveLink();
+    } catch(err){
+      console.warn('preview download failed', err);
+      toast('Could not download this file');
+    }
+    dl.__busy = false; dl.style.opacity = '';
+  });
+
   if(jobFileIsPdf(f) && window.pdfjsLib){
     // Draw every page so all pages scroll on phones (a PDF in a frame shows page 1 only there).
     body.style.cssText += ';display:block;overflow:auto;-webkit-overflow-scrolling:touch;background:#3A3F4A';
     body.innerHTML = '<div style="color:#ddd;font-size:13px;font-family:sans-serif;padding:24px;text-align:center">Loading…</div>';
     try {
-      const buf = await (await fetch(url)).arrayBuffer();
+      const buf = await (await blobP).arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
       if(!document.body.contains(overlay)) return;
       body.innerHTML = '';
       const w = Math.max(280, body.clientWidth - (phone ? 0 : 24)), dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      const pages = [];
+      enableZoom(z => pages.forEach(c => { c.style.width = Math.round(w * z) + 'px'; }));
       for(let n = 1; n <= pdf.numPages; n++){
         const pg = await pdf.getPage(n);
         const base = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: (w / base.width) * dpr });
         const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
-        c.style.cssText = `display:block;width:${w}px;height:auto;margin:${phone ? '0 auto 6px' : '12px auto'};background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)`;
-        body.appendChild(c);
+        c.style.cssText = `display:block;width:${Math.round(w * zoom)}px;height:auto;margin:${phone ? '0 auto 6px' : '12px auto'};background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)`;
+        body.appendChild(c); pages.push(c);
         await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
         if(!document.body.contains(overlay)) return;
       }
       if(pdf.numPages > 1){ const t = document.createElement('div'); t.style.cssText = 'color:#ccc;font:12px sans-serif;text-align:center;padding:10px 0 16px'; t.textContent = pdf.numPages + ' pages'; body.appendChild(t); }
     } catch(e){
       console.warn('pdf preview failed', e);
+      if(!document.body.contains(overlay)) return;
+      applyZoom = null; zIn.style.display = zOut.style.display = 'none';
       body.style.cssText = body.style.cssText.replace('display:block', 'display:flex');
       body.innerHTML = `<iframe src="${url}#view=FitH" style="width:100%;height:100%;border:0"></iframe>`;
     }
   } else if(jobFileIsPdf(f)){
     body.innerHTML = `<iframe src="${url}#view=FitH" style="width:100%;height:100%;border:0"></iframe>`;
   } else if(jobFileIsImage(f)){
-    body.innerHTML = `<img src="${url}" style="max-width:100%;max-height:100%;object-fit:contain">`;
+    let src = url;
+    try { objUrl = URL.createObjectURL(await blobP); src = objUrl; } catch(e){}
+    if(!document.body.contains(overlay)){ if(objUrl) URL.revokeObjectURL(objUrl); return; }
+    // margin:auto centres the picture yet still lets every edge scroll into view once zoomed.
+    body.style.cssText += ';overflow:auto;-webkit-overflow-scrolling:touch;align-items:stretch;justify-content:flex-start;background:#111';
+    body.innerHTML = '';
+    const img = document.createElement('img');
+    img.alt = f.name || '';
+    img.style.cssText = 'display:block;flex:none;margin:auto;max-width:100%;max-height:100%;object-fit:contain';
+    img.addEventListener('load', () => {
+      if(!document.body.contains(overlay)) return;
+      const bw = img.clientWidth, bh = img.clientHeight;
+      if(!bw || !bh) return;
+      enableZoom(z => {
+        if(z <= 1.001){ img.style.maxWidth = '100%'; img.style.maxHeight = '100%'; img.style.width = ''; img.style.height = ''; }
+        else { img.style.maxWidth = 'none'; img.style.maxHeight = 'none'; img.style.width = Math.round(bw * z) + 'px'; img.style.height = Math.round(bh * z) + 'px'; }
+      });
+    }, { once:true });
+    img.src = src;
+    body.appendChild(img);
   } else {
     body.innerHTML = `<div style="text-align:center;font-family:sans-serif;padding:24px">
       <div style="font-size:13px;color:#333;margin-bottom:10px">No inline preview for this file type.</div>
-      <a href="${url}" target="_blank" rel="noopener" style="color:#1557A8;font-size:13px">Open ${esc(f.name||'file')}</a></div>`;
+      <div style="font-size:12px;color:#666">Use Download to save ${esc(f.name||'this file')}.</div></div>`;
   }
 }
 window.previewStoredFile = previewStoredFile;
