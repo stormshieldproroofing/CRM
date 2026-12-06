@@ -280,6 +280,7 @@ async function loadAllFromSupabase() {
   window.__buildJobsFromRows = buildJobsFromRows;
 
   // BOOT LOAD: active jobs only (exclude closed stages).
+  const jobsLoadStartedAt = Date.now();
   const { data: jobRows, error: jobErr } = await sb.from('jobs')
     .select('*')
     .not('stage_id', 'in', `(${CLOSED_STAGE_IDS.join(',')})`)
@@ -288,6 +289,14 @@ async function loadAllFromSupabase() {
   if (jobErr) { console.error('[Supabase] jobs load failed:', jobErr); }
   else {
     const newJobs = await buildJobsFromRows(jobRows);
+    // Jobs added on this device while the reload was in flight: still waiting
+    // to save (temporary id), or saved after this snapshot was taken. Without
+    // this they vanished from the board until the page was reloaded.
+    const serverJobIds = new Set(newJobs.map(j => j.id));
+    const keepLocalJobs = (__loadedJobIds && Array.isArray(window.jobs)) ? window.jobs.filter(j => j && (
+      isTempJobId(j.id) ||
+      (!serverJobIds.has(j.id) && (__justInsertedAt.get(j.id) || 0) >= jobsLoadStartedAt)
+    )) : [];
     if (Array.isArray(window.jobs)) {
       window.jobs.length = 0;
       newJobs.forEach(j => window.jobs.push(j));
@@ -299,6 +308,7 @@ async function loadAllFromSupabase() {
     // that snapshot and then removed — never rows it has not seen.
     const _dupRemoved = stampJobBaselines(window.jobs);
     __loadedJobIds = new Set((window.jobs || []).map(j => j.id).filter(isPersistedJobId));
+    keepLocalJobs.forEach(j => { window.jobs.push(j); if (isPersistedJobId(j.id)) __loadedJobIds.add(j.id); });
     if(_dupRemoved > 0){
       console.log('[Supabase] removed', _dupRemoved, 'true duplicate expense line(s) by id');
       setTimeout(()=>{ if(window.saveToStorage) window.saveToStorage(); }, 1500);
@@ -410,6 +420,10 @@ if (typeof document !== 'undefined') {
 // only when the user has since removed them from memory. Null until the
 // first successful load so a save during boot cannot wipe the database.
 let __loadedJobIds = null;
+// Jobs this browser inserted, and when. A reload that began before the insert
+// finished does not contain them yet and must not wipe them off the screen.
+const __justInsertedAt = new Map();
+const isTempJobId = id => typeof id === 'string' && /^j\d{12,}$/.test(id);
 let __loadedPipelineIds = null;
 let __loadedStageIds = null;
 // What each pipeline / stage row looked like when this session last loaded or
@@ -687,6 +701,7 @@ async function pushAllToSupabase() {
     // Build base rows without id, then categorize
     const newJobs = [];        // no real UUID yet — needs insert without id
     const newJobIndices = [];  // their index in window.jobs for writeback
+    const newJobRefs = [];     // the job objects themselves (indexes shift if a reload lands mid-save)
     const existingJobs = [];   // has UUID — safe to upsert with id
     // Jobs this session loaded and the user has removed. Applied after the
     // upsert so a failed upsert cannot delete them first. Jobs this session
@@ -818,6 +833,7 @@ async function pushAllToSupabase() {
       } else {
         newJobs.push(base);
         newJobIndices.push(i);
+        newJobRefs.push(j);
       }
     });
 
@@ -825,10 +841,21 @@ async function pushAllToSupabase() {
     if (newJobs.length) {
       const { data, error } = await sb.from('jobs').insert(newJobs).select();
       if (error) throw error;
+      // A new job is created with a temporary id and gets its real id here.
+      // Anything already on screen (board card, "Open the job" button) still
+      // points at the temporary id, so tell the app to swap it and redraw.
+      const idChanges = [];
       data.forEach((row, k) => {
-        const localIdx = newJobIndices[k];
-        if (window.jobs[localIdx]) window.jobs[localIdx].id = row.id;
+        const job = newJobRefs[k];
+        if (!job || !row) return;
+        const from = job.id;
+        job.id = row.id;
+        __justInsertedAt.set(row.id, Date.now());
+        if (from !== row.id) idChanges.push({ from, to: row.id });
       });
+      if (idChanges.length && typeof window.onJobIdsAssigned === 'function') {
+        try { window.onJobIdsAssigned(idChanges); } catch (e) { console.warn('[Supabase] onJobIdsAssigned failed', e); }
+      }
     }
     // Upsert existing ones (id column present and valid)
     if (existingJobs.length) {

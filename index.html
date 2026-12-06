@@ -659,7 +659,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <script src="crm-profit.js"></script>
 <script src="crm-rep.js"></script>
 <script src="crm-weekcal.js"></script>
-<script src="supabase-crm.js?v=12"></script>
+<script src="supabase-crm.js?v=13"></script>
 <script src="crm-photos.js?v=2"></script>
 <script src="crm-scancam.js?v=5"></script>
 <script src="crm-packet.js?v=21"></script>
@@ -4016,6 +4016,7 @@ function cardRep(){
 window.cardRep = cardRep;
 
 function textLeadWithCard(jobId){
+  jobId = (window.resolveJobId ? window.resolveJobId(jobId) : jobId);
   const j = (window.jobs || []).find(x => x.id === jobId);
   if(!j){ toast('Job not found'); return; }
   const phoneRaw = (j.phone && j.phone !== '—') ? j.phone : '';
@@ -7391,7 +7392,30 @@ function openMoveMenu(jobId){
   ov.classList.add('open');
 }
 
+// A new job starts with a temporary id and gets its real id about a second
+// later, once it has saved. Buttons drawn in between still carry the old id.
+window.__jobIdAlias = window.__jobIdAlias || {};
+function resolveJobId(id){ return (window.__jobIdAlias && window.__jobIdAlias[id]) || id; }
+window.resolveJobId = resolveJobId;
+window.onJobIdsAssigned = function(changes){
+  let detailMoved = false, leadMoved = false;
+  (changes||[]).forEach(c => {
+    window.__jobIdAlias[c.from] = c.to;
+    if(openJobId === c.from){ openJobId = c.to; window.openJobId = c.to; detailMoved = true; }
+    if(typeof editingJobId !== 'undefined' && editingJobId === c.from) editingJobId = c.to;
+    if(typeof QL !== 'undefined' && QL.savedId === c.from){ QL.savedId = c.to; leadMoved = true; }
+  });
+  try{ renderBoard(); }catch(e){ console.warn(e); }
+  try{ if($('jobsPage') && $('jobsPage').style.display!=='none' && typeof renderJobsPage==='function') renderJobsPage(); }catch(e){ console.warn(e); }
+  try{ if(leadMoved && document.getElementById('qlOverlay')?.classList.contains('open')) qlRender(); }catch(e){ console.warn(e); }
+  try{
+    const ae = document.activeElement;
+    const typing = ae && (ae.tagName==='INPUT' || ae.tagName==='TEXTAREA' || ae.tagName==='SELECT' || ae.isContentEditable);
+    if(detailMoved && !typing && $('detailOverlay')?.classList.contains('open')) renderDetailPanel();
+  }catch(e){ console.warn(e); }
+};
 function openDetail(id){
+  id = resolveJobId(id);
   openJobId=id;window.openJobId=id;activeTab='overview';checklistCollapsed=true;
   renderDetailPanel();
   $('detailOverlay').classList.add('open');
