@@ -87,4 +87,22 @@ test('certificate of completion uses the same license layout and keeps its detai
   assert.ok(!html.includes('Policy No.'), 'empty fields are left off');
 });
 
+test('numbers use the lining-figure fonts so the phone PDF matches print', () => {
+  const html = certs.warrantyHtml(certs.warrantyData(thien, '2026-11-09'), assets);
+  assert.ok(/font-family:'Cert Figures','Cormorant Garamond'/.test(html));
+  assert.strictEqual((html.match(/@font-face\{font-family:'Cert Figures'/g) || []).length, 3);
+  assert.ok(html.includes('unicode-range:U+30-39'));
+});
+
+test('the seal logo is a normal image on top of the seal, not inside the SVG', () => {
+  const html = certs.warrantyHtml(certs.warrantyData(thien, '2026-11-09'), assets);
+  assert.ok(html.includes('<img class="seal-logo" src="' + assets.logoUrl + '"'));
+  assert.ok(!/<image /.test(html), 'an image inside the SVG is dropped when the page is turned into a PDF');
+});
+
+test('the preview knows which fonts to wait for', () => {
+  assert.ok(certs.CAPTURE_FONTS.some(f => /Cormorant Garamond/.test(f)));
+  assert.ok(certs.CAPTURE_FONTS.some(f => /Pinyon Script/.test(f)));
+});
+
 console.log(`${passed} certificate tests passed`);
