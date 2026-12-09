@@ -666,7 +666,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <script src="crm-contract.js?v=6"></script>
 <script src="crm-notes.js?v=36"></script>
 <script src="crm-notifications.js?v=9"></script>
-<script src="crm-certs.js?v=1"></script>
+<script src="crm-certs.js?v=2"></script>
 <script src="crm-review.js?v=1"></script>
 <script src="crm-lost.js?v=1"></script>
 
@@ -16520,7 +16520,7 @@ function openCertificateOptions(jobId, mode){
       <div style="position:sticky;bottom:0;background:#141927;padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
         <button id="ccCancel" style="background:transparent;border:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer">Cancel</button>
         <button id="ccEmail" style="background:#2563EB;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-mail"></i> Save &amp; Email</button>
-        <button id="ccPrint" style="background:#059669;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-printer"></i> Save &amp; Print</button>
+        <button id="ccPrint" style="background:#059669;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-file-text"></i> Save &amp; Open</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -16578,20 +16578,39 @@ function certAssetUrl(file){
   try { return new URL(file, window.location.href).href; } catch(e){ return file; }
 }
 
-function renderCertificateOfCompletion(jobId){
+// Certificates open inside the CRM (same full-screen preview as estimates)
+// instead of a new browser window. A new window had no way to save the PDF
+// from the phone / home-screen app. On phones the main button opens the share
+// sheet: Save to Files, Messages, Mail, or any app.
+function certCanShareFiles(){
+  const touch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  return !!(touch && navigator.share && navigator.canShare);
+}
+function certPreview(html, o){
+  o = o || {};
+  const ov = quotePreviewOverlay({
+    noun: 'certificate',
+    pages: '.pg',
+    hide: '.btn',
+    fonts: window.crmCerts.CAPTURE_FONTS,
+    shareLabel: 'Share / Save',
+    shareText: o.shareText || '',
+    hint: o.hint || ''
+  });
+  ov.setHtml(html);
+  return ov;
+}
+function renderCertificateOfCompletion(jobId, o){
   const j = (window.jobs||[]).find(x=>String(x.id)===String(jobId)); if(!j){ toast('Job not found'); return; }
   const d = certCompletionData(j);
   const photos = d.includePhotos ? certCompletionPhotos(j) : [];
-  const win = window.open('','_blank');
-  if(!win){ toast('Allow pop-ups to print'); return; }
-  win.document.write(window.crmCerts.completionHtml(d, {
+  certPreview(window.crmCerts.completionHtml(d, {
     logoUrl: certAssetUrl('cert-logo.png'),
     signatureUrl: CERT_SIGNATURE_URL,
     signerName: CERT_SIGNER_NAME,
     company: d.ci,
     photos
-  }));
-  win.document.close();
+  }), o);
 }
 
 // Button entry points (Contract tab) — both open the options panel first.
@@ -16611,7 +16630,7 @@ function sendCertificateEmail(jobId){
   const coName = ci.name || 'StormShield Pro Roofing';
   const to = ((j.contract&&j.contract.email)||j.email||'').trim();
   const subject = encodeURIComponent(`Certificate of Completion — ${d.customer} (${d.certNo})`);
-  const body = encodeURIComponent(
+  const bodyText = (
 `Hi ${d.customer},
 
 Your roof at ${d.addr||'your property'} was completed on ${d.compDate}. Attached is your Certificate of Completion (No. ${d.certNo}).
@@ -16627,9 +16646,16 @@ ${ci.address||''}${ci.cityStateZip?', '+ci.cityStateZip:''}
 ${ci.phone||''}${ci.email?' | '+ci.email:''}
 ${d.website}`
   );
+  const body = encodeURIComponent(bodyText);
+  if(certCanShareFiles()){
+    // Phone: the share sheet attaches the PDF itself and carries this message.
+    renderCertificateOfCompletion(jobId, { shareText: bodyText, hint: 'Tap Share / Save, then pick Mail or Messages — the PDF is attached for you' + (to ? ' · ' + to : '') });
+    if(typeof logContact==='function') logContact(jobId, 'client', 'email', 'Certificate of Completion shared ('+d.certNo+')');
+    return;
+  }
   const proceed = confirm(
     "To email the Certificate of Completion:\n\n" +
-    "1. The certificate will open in a print window — choose \"Save as PDF\".\n" +
+    "1. The certificate will open — click \"Save PDF\".\n" +
     "2. Your email will open pre-filled to the homeowner" + (to ? "" : " (no email on file — add the address)") + ".\n" +
     "3. Attach the saved PDF and send.\n\n" +
     "Open the certificate now?"
@@ -16677,7 +16703,7 @@ function openWarrantyOptions(jobId, mode){
       <div style="position:sticky;bottom:0;background:#141927;padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
         <button id="wcCancel" style="background:transparent;border:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer">Cancel</button>
         <button id="wcEmail" style="background:#2563EB;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-mail"></i> Save &amp; Email</button>
-        <button id="wcPrint" style="background:#B8912F;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-printer"></i> Save &amp; Print</button>
+        <button id="wcPrint" style="background:#B8912F;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-file-text"></i> Save &amp; Open</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -16717,18 +16743,15 @@ function openWarrantyOptions(jobId, mode){
   q('wcEmail').onclick = () => { const id = collect(); close(); sendWarrantyEmail(id); };
 }
 
-function renderWarrantyCertificate(jobId){
+function renderWarrantyCertificate(jobId, o){
   const j = (window.jobs||[]).find(x=>String(x.id)===String(jobId)); if(!j){ toast('Job not found'); return; }
   const d = window.crmCerts.warrantyData(j, certTodayISO());
-  const win = window.open('','_blank');
-  if(!win){ toast('Allow pop-ups to print'); return; }
-  win.document.write(window.crmCerts.warrantyHtml(d, {
+  certPreview(window.crmCerts.warrantyHtml(d, {
     logoUrl: certAssetUrl('cert-logo.png'),
     signatureUrl: CERT_SIGNATURE_URL,
     signerName: CERT_SIGNER_NAME,
     company: getCompanyInfo()
-  }));
-  win.document.close();
+  }), o);
 }
 
 function sendWarrantyEmail(jobId){
@@ -16738,7 +16761,7 @@ function sendWarrantyEmail(jobId){
   const coName = ci.name || 'StormShield Pro Roofing';
   const to = ((j.contract&&j.contract.email)||j.email||'').trim();
   const subject = encodeURIComponent(`Lifetime Workmanship Warranty — ${d.owner} (${d.certNo})`);
-  const body = encodeURIComponent(
+  const bodyText = (
 `Hi ${d.owner},
 
 Attached is the Lifetime Workmanship Warranty for your roof at ${d.addr||'your property'} (Certificate No. ${d.certNo}).
@@ -16753,9 +16776,15 @@ ${coName}
 ${ci.address||''}${ci.cityStateZip?', '+ci.cityStateZip:''}
 ${ci.phone||''}${ci.email?' | '+ci.email:''}`
   );
+  const body = encodeURIComponent(bodyText);
+  if(certCanShareFiles()){
+    renderWarrantyCertificate(jobId, { shareText: bodyText, hint: 'Tap Share / Save, then pick Mail or Messages — the PDF is attached for you' + (to ? ' · ' + to : '') });
+    if(typeof logContact==='function') logContact(jobId, 'client', 'email', 'Lifetime Workmanship Warranty shared ('+d.certNo+')');
+    return;
+  }
   const proceed = confirm(
     "To email the warranty:\n\n" +
-    "1. The warranty will open in a print window — choose \"Save as PDF\".\n" +
+    "1. The warranty will open — click \"Save PDF\".\n" +
     "2. Your email will open pre-filled to the homeowner" + (to ? "" : " (no email on file — add the address)") + ".\n" +
     "3. Attach the saved PDF and send.\n\n" +
     "Open the warranty now?"
@@ -20772,7 +20801,7 @@ async function quoteRenderPages(doc, o){
   await loadIn('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', 'html2canvas');
   await loadIn('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'jspdf');
   if(doc.fonts){
-    const faces = ['700 16px "Playfair Display"', '600 16px "Playfair Display"', 'italic 600 16px "Playfair Display"', '400 16px "Source Sans 3"', '600 16px "Source Sans 3"', '700 16px "Source Sans 3"'];
+    const faces = o.fonts || ['700 16px "Playfair Display"', '600 16px "Playfair Display"', 'italic 600 16px "Playfair Display"', '400 16px "Source Sans 3"', '600 16px "Source Sans 3"', '700 16px "Source Sans 3"'];
     try { await Promise.race([Promise.all(faces.map(f => doc.fonts.load(f))), new Promise(r => setTimeout(r, 4000))]); } catch(e){}
     if(doc.fonts.ready) await doc.fonts.ready;
   }
@@ -20780,7 +20809,7 @@ async function quoteRenderPages(doc, o){
   await new Promise(r => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
   try {
     const out = [];
-    const pages = doc.querySelectorAll('.a-page, .q-cover, .q-page');
+    const pages = doc.querySelectorAll(o.pages || '.a-page, .q-cover, .q-page');
     for(const el of pages){
       const shadow = el.style.boxShadow; el.style.boxShadow = 'none';
       out.push(await win.html2canvas(el, { scale: o.scale || 2, useCORS:true, backgroundColor:'#ffffff', windowWidth:900, logging:false }));
@@ -20948,7 +20977,14 @@ window.openQuoteEmailDialog = openQuoteEmailDialog;
 // Shows the estimate inside the CRM (full screen) instead of a new tab, so the
 // home-screen web app and phones always have Close, Save PDF and Print, and the
 // phone's back gesture closes it.
-function quotePreviewOverlay(){
+// opts (all optional) let other documents reuse this screen — the certificates do:
+//   noun: 'certificate' (wording), pages: CSS selector of the letter pages,
+//   fonts: faces to wait for, hide: extra in-page buttons to hide,
+//   shareText: message sent along with the PDF on phones, hint: line shown under the bar.
+function quotePreviewOverlay(opts){
+  opts = opts || {};
+  const noun = opts.noun || 'estimate', Noun = noun.charAt(0).toUpperCase() + noun.slice(1);
+  const capOpts = { pages: opts.pages, fonts: opts.fonts };
   const old = document.getElementById('qpvOverlay'); if(old && old.__close) old.__close(true);
   if(!document.getElementById('qpvStyles')){
     const st = document.createElement('style'); st.id = 'qpvStyles';
@@ -20974,9 +21010,9 @@ function quotePreviewOverlay(){
   }
   const ov = document.createElement('div'); ov.id = 'qpvOverlay';
   ov.innerHTML = '<div class="qpv-bar"><button type="button" class="x" data-a="close" aria-label="Close preview">✕ Close</button>'
-    + '<div class="qpv-t">Preparing estimate…</div>'
+    + '<div class="qpv-t">Preparing ' + noun + '…</div>'
     + '<button type="button" class="pri" data-a="pdf" disabled>Save PDF</button><button type="button" data-a="print" disabled>Print</button></div>'
-    + '<div class="qpv-msg"></div><div class="qpv-wait">Preparing estimate…</div>';
+    + '<div class="qpv-msg"></div><div class="qpv-wait">Preparing ' + noun + '…</div>';
   document.body.appendChild(ov);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
   const msgEl = ov.querySelector('.qpv-msg'), titleEl = ov.querySelector('.qpv-t');
@@ -21012,17 +21048,17 @@ function quotePreviewOverlay(){
     let wait = ov.querySelector('.qpv-wait');
     if(asImages){ if(wait) wait.textContent = 'Preparing preview…'; }
     else if(wait) wait.remove();
-    frame = document.createElement('iframe'); frame.title = 'Estimate preview';
+    frame = document.createElement('iframe'); frame.title = Noun + ' preview';
     if(asImages) frame.className = 'qpv-off';
     frame.srcdoc = html;
     frame.addEventListener('load', async () => {
       let doc = null;
-      try { doc = frame.contentDocument; titleEl.textContent = doc.title || 'Estimate'; } catch(e){ titleEl.textContent = 'Estimate'; }
+      try { doc = frame.contentDocument; titleEl.textContent = doc.title || Noun; } catch(e){ titleEl.textContent = Noun; }
       // Hide any print button inside the page — the bar above has one
-      try { doc.querySelectorAll('.q-print-btn,.a-bar').forEach(b => b.style.display = 'none'); } catch(e){}
+      try { doc.querySelectorAll('.q-print-btn,.a-bar' + (opts.hide ? ',' + opts.hide : '')).forEach(b => b.style.display = 'none'); } catch(e){}
       if(asImages && doc){
         try {
-          pageCanvases = await quoteRenderPages(doc, { scale: 2 });
+          pageCanvases = await quoteRenderPages(doc, Object.assign({ scale: 2 }, capOpts));
           if(closed) return;
           const box = document.createElement('div'); box.className = 'qpv-pages';
           box.innerHTML = '<div class="qpv-hint">Tap a page to zoom in</div>';
@@ -21040,21 +21076,27 @@ function quotePreviewOverlay(){
         }
       }
       pdfBtn.disabled = false; printBtn.disabled = false;
+      if(opts.hint) say(opts.hint);
     });
     ov.appendChild(frame);
   }
   function showError(text){
     clearTimeout(waitTimer);
     const wait = ov.querySelector('.qpv-wait'); if(wait){ wait.style.color = '#B91C1C'; wait.textContent = text; }
-    titleEl.textContent = 'Estimate';
+    titleEl.textContent = Noun;
   }
 
   // Reuse the page images already shown on phones, so Save PDF is instant and identical
-  const makePdf = () => pageCanvases ? Promise.resolve(quotePdfFromCanvases(frame.contentDocument, pageCanvases)) : quotePdfFromDoc(frame.contentDocument);
+  const makePdf = () => pageCanvases ? Promise.resolve(quotePdfFromCanvases(frame.contentDocument, pageCanvases)) : quotePdfFromDoc(frame.contentDocument, capOpts);
   const isTouch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  // Phones: the button opens the share sheet (Save to Files, Messages, Mail, any app)
+  const pdfLabel = (opts.shareLabel && isTouch && navigator.canShare) ? opts.shareLabel : 'Save PDF';
+  pdfBtn.textContent = pdfLabel;
   async function shareOrDownload(file){
     if(isTouch && navigator.canShare && navigator.canShare({ files:[file] })){
-      try { await navigator.share({ files:[file], title: file.name.replace(/\.pdf$/, '') }); say(''); pendingFile = null; pdfBtn.textContent = 'Save PDF'; return; }
+      const data = { files:[file], title: file.name.replace(/\.pdf$/, '') };
+      if(opts.shareText) data.text = opts.shareText;
+      try { await navigator.share(data); say(''); pendingFile = null; pdfBtn.textContent = pdfLabel; return; }
       catch(e){
         if(e && e.name === 'AbortError'){ say(''); return; }
         // iPhone needs a fresh tap after the PDF is built

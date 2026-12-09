@@ -79,11 +79,22 @@
     + '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
     + '<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Pinyon+Script&family=Cinzel:wght@500;600;700&display=swap" rel="stylesheet">';
 
-  const BASE_CSS = `
+  // Cormorant Garamond draws old-style (lowercase) numbers unless the browser
+  // is told otherwise, and the in-app PDF (drawn on a canvas) can't be told.
+  // These three tiny fonts hold only the digits 0-9 in Cormorant's lining
+  // style, so addresses and dates look the same on screen, in print and in
+  // the saved PDF. (Cormorant is SIL Open Font License.)
+  const FIGURE_FONTS = `
+    @font-face{font-family:'Cert Figures';font-style:normal;font-weight:500;src:url(data:font/woff2;base64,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) format('woff2');unicode-range:U+30-39}
+    @font-face{font-family:'Cert Figures';font-style:normal;font-weight:600;src:url(data:font/woff2;base64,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) format('woff2');unicode-range:U+30-39}
+    @font-face{font-family:'Cert Figures';font-style:normal;font-weight:700;src:url(data:font/woff2;base64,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) format('woff2');unicode-range:U+30-39}
+  `;
+
+  const BASE_CSS = FIGURE_FONTS + `
     @page{size:letter;margin:0}
     *{box-sizing:border-box}
     html,body{margin:0;padding:0}
-    body{font-family:'Cormorant Garamond',Georgia,serif;color:${INK};font-variant-numeric:lining-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font-family:'Cert Figures','Cormorant Garamond',Georgia,serif;color:${INK};font-variant-numeric:lining-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .pg{width:816px;height:1056px;position:relative;background:${PAPER};overflow:hidden;page-break-after:always;break-after:page}
     .pg:last-child{page-break-after:auto;break-after:auto}
     .frame{position:absolute;left:0;top:0}
@@ -110,6 +121,9 @@
     .sigline img{height:64px;width:auto;display:block;margin-bottom:-24px}
     .signame{margin-top:8px;font-size:13px;font-weight:600;color:${INK};min-height:16px}
     .seal{display:flex;justify-content:center}
+    .sealbox{position:relative;width:112px;height:120px}
+    .sealbox svg{display:block}
+    .sealbox .seal-logo{position:absolute;left:36.8px;top:34.4px;width:38.4px;height:36px;object-fit:contain}
     .fine{margin-top:auto;width:100%;border-top:1px solid ${GOLD};padding-top:8px;text-align:left}
     .fine .sec{font-size:9px;letter-spacing:.22em;margin-bottom:4px}
     .fine p{margin:0;font-size:10px;line-height:1.35;color:#3A3A3A;text-align:justify;font-variant-numeric:lining-nums}
@@ -155,10 +169,12 @@
     </svg>`;
   }
 
-  // Gold ribbon seal with the logo in the middle and two arc captions.
+  // Gold ribbon seal with the logo in the middle and two arc captions. The logo
+  // sits on top as a normal image (not inside the SVG) so it also shows up in
+  // the PDF made on phones.
   function sealSvg(top, bottom, logoUrl, id) {
     const t = 'sealT' + id, b = 'sealB' + id;
-    return `<svg width="112" height="120" viewBox="0 0 140 150" role="img" aria-label="${esc(top)} — ${esc(bottom)} seal">
+    return `<div class="sealbox"><svg width="112" height="120" viewBox="0 0 140 150" role="img" aria-label="${esc(top)} — ${esc(bottom)} seal">
       <path d="M48 98 L36 146 L52 136 L60 148 L68 104 Z" fill="${INK}"></path>
       <path d="M92 98 L104 146 L88 136 L80 148 L72 104 Z" fill="${INK}"></path>
       <circle cx="70" cy="66" r="60" fill="none" stroke="${GOLD}" stroke-width="9" stroke-dasharray="3.2 2.1"></circle>
@@ -172,8 +188,7 @@
       <text font-family="Cinzel, Georgia, serif" font-size="8.5" font-weight="700" letter-spacing="0.9" fill="#FBF3DC"><textPath href="#${t}" startOffset="50%" text-anchor="middle">${esc(top)}</textPath></text>
       <text font-family="Cinzel, Georgia, serif" font-size="8.5" font-weight="700" letter-spacing="0.9" fill="#FBF3DC"><textPath href="#${b}" startOffset="50%" text-anchor="middle">${esc(bottom)}</textPath></text>
       <circle cx="70" cy="66" r="30" fill="${PAPER}"></circle>
-      ${logoUrl ? `<image href="${esc(logoUrl)}" x="46" y="43" width="48" height="45"></image>` : ''}
-    </svg>`;
+    </svg>${logoUrl ? `<img class="seal-logo" src="${esc(logoUrl)}" alt="">` : ''}</div>`;
   }
 
   function header(logoUrl, tagline) {
@@ -340,8 +355,15 @@
     return doc('Certificate of Completion - ' + (d.customer || 'Homeowner'), page(inner, a.logoUrl) + photoPages, css);
   }
 
+  // Faces the in-app preview waits for before it turns the pages into a PDF.
+  const CAPTURE_FONTS = [
+    '500 16px "Cormorant Garamond"', '600 16px "Cormorant Garamond"', '700 16px "Cormorant Garamond"',
+    'italic 500 16px "Cormorant Garamond"', '16px "Pinyon Script"',
+    '500 16px Cinzel', '600 16px Cinzel', '700 16px Cinzel',
+  ];
+
   return {
     TRANSFER_FEE, esc, fmtDate, cleanAddress, warrantyDefaultNo, warrantyData,
-    warrantyHtml, completionHtml,
+    warrantyHtml, completionHtml, CAPTURE_FONTS,
   };
 });
