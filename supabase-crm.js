@@ -66,18 +66,90 @@ function showAuthScreen() {
   };
 }
 
-async function ssSignOut() { await sb.auth.signOut(); location.reload(); }
+async function ssSignOut() { clearDeviceCaches(); await sb.auth.signOut(); location.reload(); }
 window.ssSignOut = ssSignOut;
+
+/* ---------- Saved file links (this device only) ----------
+ * Every photo / document needs a signed link before it can be shown. Links last
+ * 7 days, so they are kept on the device between visits and reused until they
+ * have less than a day left. If the device storage is unavailable this quietly
+ * falls back to signing everything, exactly as before. */
+const LINK_TTL_S = 60*60*24*7;
+const LINK_MIN_LEFT_MS = 24*60*60*1000;
+const LINK_DB = 'stormshield-crm-cache', LINK_STORE = 'kv', LINK_KEY = 'signedLinks';
+let __linkCacheMem = null;
+function __linkDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('no indexedDB'));
+    const req = indexedDB.open(LINK_DB, 1);
+    req.onupgradeneeded = () => { try { req.result.createObjectStore(LINK_STORE); } catch (e) {} };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('blocked'));
+  });
+}
+async function loadLinkCache() {
+  if (__linkCacheMem) return __linkCacheMem;
+  let map = {};
+  try {
+    const db = await __linkDb();
+    const got = await new Promise((resolve, reject) => {
+      const r = db.transaction(LINK_STORE, 'readonly').objectStore(LINK_STORE).get(LINK_KEY);
+      r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
+    });
+    db.close();
+    if (got && typeof got === 'object') map = got;
+  } catch (e) { map = {}; }
+  __linkCacheMem = map;
+  return map;
+}
+function saveLinkCache(map) {
+  const now = Date.now();
+  Object.keys(map).forEach(k => { if (!map[k] || map[k][1] <= now) delete map[k]; });   // drop expired links
+  __linkDb().then(db => {
+    try { db.transaction(LINK_STORE, 'readwrite').objectStore(LINK_STORE).put(map, LINK_KEY).oncomplete = () => db.close(); }
+    catch (e) { try { db.close(); } catch (_) {} }
+  }).catch(() => {});
+}
+// Signing out (or landing on the sign-in screen) wipes what this device saved.
+function clearDeviceCaches() {
+  __linkCacheMem = null;
+  try { localStorage.removeItem('stormshield_gs_jobs_v1'); } catch (e) {}
+  try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(LINK_DB); } catch (e) {}
+}
+window.clearDeviceCaches = clearDeviceCaches;
 
 /* ---------- LOAD: Supabase -> in-memory arrays ----------- */
 
 async function loadAllFromSupabase() {
-  // current auth user (for resolving "who am I")
-  const { data:{ user } } = await sb.auth.getUser();
-  const myAuthId = user?.id || null;
+  // Stages considered "closed" (completed / lost). These are NOT loaded on boot —
+  // they're fetched on demand (when the user toggles "Show Completed/Lost" or searches),
+  // so initial load stays fast no matter how many completed jobs accumulate.
+  // Stages deferred off boot (loaded on demand): Job Completed, Lost Lead, Closed-Denied.
+  // Plain "Denied" loads on boot so it stays visible.
+  const CLOSED_STAGE_IDS = ['completed','lost-lead','lost_lead','closed-denied'];
+  window.CLOSED_STAGE_IDS = CLOSED_STAGE_IDS;
+
+  // Ask for team, pipelines, stages and jobs all at once instead of one after
+  // another — on a phone each separate round trip is a visible wait.
+  const jobsLoadStartedAt = Date.now();
+  const [teamRes, pipesRes, stagesRes, jobsRes] = await Promise.all([
+    sb.from('team_members').select('*').order('created_at'),
+    sb.from('pipelines').select('*').order('position'),
+    sb.from('stages').select('*').order('position'),
+    sb.from('jobs')
+      .select('*')
+      .not('stage_id', 'in', `(${CLOSED_STAGE_IDS.join(',')})`)
+      .order('created_at', { ascending:false }),
+  ]);
+
+  // current auth user (for resolving "who am I"). The saved session is read from
+  // the device, so this does not wait on the network.
+  const { data:{ session } } = await sb.auth.getSession();
+  const myAuthId = session?.user?.id || null;
 
   // team
-  const { data: team, error: teamErr } = await sb.from('team_members').select('*').order('created_at');
+  const { data: team, error: teamErr } = teamRes;
   if (teamErr) { console.error('[Supabase] team_members load failed:', teamErr); }
   else {
     // Mutate in place so let-scoped TEAM binding in index.html stays in sync
@@ -108,8 +180,8 @@ async function loadAllFromSupabase() {
   }
 
   // pipelines + stages
-  const { data: pipes, error: pipeErr } = await sb.from('pipelines').select('*').order('position');
-  const { data: stages, error: stageErr } = await sb.from('stages').select('*').order('position');
+  const { data: pipes, error: pipeErr } = pipesRes;
+  const { data: stages, error: stageErr } = stagesRes;
   if (pipeErr || stageErr) console.error('[Supabase] pipelines/stages load failed:', pipeErr || stageErr);
   else if (pipes && pipes.length) {
     const newPipelines = pipes.map(p => ({
@@ -131,14 +203,6 @@ async function loadAllFromSupabase() {
     __stageFp.clear(); (stages || []).forEach(r => __stageFp.set(r.id, __stageRowFp(r)));
   }
 
-  // Stages considered "closed" (completed / lost). These are NOT loaded on boot —
-  // they're fetched on demand (when the user toggles "Show Completed/Lost" or searches),
-  // so initial load stays fast no matter how many completed jobs accumulate.
-  // Stages deferred off boot (loaded on demand): Job Completed, Lost Lead, Closed-Denied.
-  // Plain "Denied" loads on boot so it stays visible.
-  const CLOSED_STAGE_IDS = ['completed','lost-lead','lost_lead','closed-denied'];
-  window.CLOSED_STAGE_IDS = CLOSED_STAGE_IDS;
-
   // Load jobs + their children for a given set of job rows. Shared by the
   // active-on-boot load and the on-demand closed-jobs load.
   async function buildJobsFromRows(jobRows){
@@ -157,21 +221,34 @@ async function loadAllFromSupabase() {
     const allPaths = (files || []).filter(f => !isR2(f)).flatMap(f => [f.storage_path, f.thumb_path]).filter(Boolean);
     const r2Paths = (files || []).filter(isR2).flatMap(f => [f.storage_path, f.thumb_path]).filter(Boolean);
     const urlMap = {};
-    if(allPaths.length){
+    // Links signed on an earlier load are good for 7 days, so reuse them and only
+    // sign files this device has not seen yet. Signing every file on every load
+    // was the slowest step of opening the CRM.
+    const linkCache = await loadLinkCache();
+    const now = Date.now();
+    const needPaths = [];
+    allPaths.forEach(p => {
+      const hit = linkCache[p];
+      if (hit && hit[1] - now > LINK_MIN_LEFT_MS) urlMap[p] = hit[0];
+      else needPaths.push(p);
+    });
+    if(needPaths.length){
       try {
         // Supabase rejects a signing request with more than 1000 paths (the whole
         // batch fails and every file loses its link), so sign in smaller batches.
         const SIGN_BATCH = 500;
         const batches = [];
-        for(let i = 0; i < allPaths.length; i += SIGN_BATCH) batches.push(allPaths.slice(i, i + SIGN_BATCH));
+        for(let i = 0; i < needPaths.length; i += SIGN_BATCH) batches.push(needPaths.slice(i, i + SIGN_BATCH));
+        const expires = now + LINK_TTL_S * 1000;
         await Promise.all(batches.map(async batch => {
           try {
-            const { data: signed, error } = await sb.storage.from('job-files').createSignedUrls(batch, 60*60*24*7);
+            const { data: signed, error } = await sb.storage.from('job-files').createSignedUrls(batch, LINK_TTL_S);
             if(error) console.warn('signed url batch failed', error.message || error);
-            (signed || []).forEach(s => { if(s && s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
+            (signed || []).forEach(s => { if(s && s.path && s.signedUrl){ urlMap[s.path] = s.signedUrl; linkCache[s.path] = [s.signedUrl, expires]; } });
           } catch(e){ console.warn('signed url batch failed', e); }
         }));
       } catch(e){ console.warn('signed url batch failed', e); }
+      saveLinkCache(linkCache);
     }
     if(r2Paths.length && window.crmPhotos){
       try { Object.assign(urlMap, await window.crmPhotos.signR2(r2Paths)); }
@@ -280,11 +357,7 @@ async function loadAllFromSupabase() {
   window.__buildJobsFromRows = buildJobsFromRows;
 
   // BOOT LOAD: active jobs only (exclude closed stages).
-  const jobsLoadStartedAt = Date.now();
-  const { data: jobRows, error: jobErr } = await sb.from('jobs')
-    .select('*')
-    .not('stage_id', 'in', `(${CLOSED_STAGE_IDS.join(',')})`)
-    .order('created_at', { ascending:false });
+  const { data: jobRows, error: jobErr } = jobsRes;
 
   if (jobErr) { console.error('[Supabase] jobs load failed:', jobErr); }
   else {
@@ -313,6 +386,10 @@ async function loadAllFromSupabase() {
       console.log('[Supabase] removed', _dupRemoved, 'true duplicate expense line(s) by id');
       setTimeout(()=>{ if(window.saveToStorage) window.saveToStorage(); }, 1500);
     }
+    // Jobs are in: let the page refresh anything that was waiting on them
+    // (the search screen, a job tapped before the load finished).
+    window.__jobsLoaded = true;
+    try { if (typeof window.onJobsLoaded === 'function') window.onJobsLoaded(); } catch (e) { console.warn('onJobsLoaded failed', e); }
   }
 }
 
@@ -1245,7 +1322,7 @@ function installOverrides() {
 /* ---------- BOOT ----------------------------------------- */
 async function bootSupabase() {
   const { data:{ session } } = await sb.auth.getSession();
-  if (!session) { showAuthScreen(); return false; }
+  if (!session) { clearDeviceCaches(); showAuthScreen(); return false; }
   console.log('[Supabase] signed in as', session.user.email);
   installOverrides();
   await loadAllFromSupabase();
