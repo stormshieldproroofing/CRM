@@ -425,6 +425,9 @@
         const blobs = await makeBlobs(img, img.width, img.height, null);
         if (img.close) img.close();
         await enqueue(job, section, blobs, { name: photoFileName(job, section, new Date(), ++_seq), takenAt: when.toISOString(), takenBy });
+        // Shrinking a full-size photo ties up the screen for a moment; give it a
+        // breather before the next one so taps and scrolling get through.
+        await new Promise(r => setTimeout(r, 30));
       } catch (e) { console.warn('[photos] could not read file', e); say(`Skipped ${f.name}: ${e.message || e}`); }
     }
     await processQueue();

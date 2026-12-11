@@ -660,7 +660,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <script src="crm-rep.js"></script>
 <script src="crm-weekcal.js"></script>
 <script src="supabase-crm.js?v=14"></script>
-<script src="crm-photos.js?v=2"></script>
+<script src="crm-photos.js?v=3"></script>
 <script src="crm-scancam.js?v=5"></script>
 <script src="crm-packet.js?v=21"></script>
 <script src="crm-contract.js?v=6"></script>
@@ -10008,8 +10008,37 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       wirePhotoFunctions();
     }
     window.phRefresh = phRerender;
+    // While photos upload, each finished one used to redraw the whole tab straight
+    // away, which threw the page back and fought your finger. Now the redraw waits
+    // until you've stopped touching / scrolling, several finished photos share one
+    // redraw, and the scroll position is put back afterwards.
+    function phScroller(){
+      for(let el=body; el && el!==document.documentElement; el=el.parentElement){
+        const oy=getComputedStyle(el).overflowY;
+        if((oy==='auto'||oy==='scroll') && el.scrollHeight>el.clientHeight+1) return el;
+      }
+      return document.scrollingElement||document.documentElement;
+    }
+    function phRerenderKeepScroll(){
+      if(openJobId!==j.id || activeTab!=='photos' || !body.isConnected) return;
+      const sc=phScroller(), top=sc.scrollTop, h=body.offsetHeight;
+      body.style.minHeight=h+'px';            // hold the height so the page can't jump while it redraws
+      phRerender();
+      sc.scrollTop=top;
+      requestAnimationFrame(()=>{ body.style.minHeight=''; sc.scrollTop=top; });
+    }
+    let phSoonT=null, phSoonSince=0;
+    function phRerenderSoon(){
+      if(!phSoonSince) phSoonSince=Date.now();
+      clearTimeout(phSoonT);
+      phSoonT=setTimeout(function tick(){
+        const busy=window.__ssTouching || (Date.now()-(window.__ssScrollAt||0) < 450);
+        if(busy && Date.now()-phSoonSince < 10000){ phSoonT=setTimeout(tick, 250); return; }
+        phSoonSince=0; phRerenderKeepScroll();
+      }, 350);
+    }
     if(window._phUploadedHandler) window.removeEventListener('crmphotos:uploaded', window._phUploadedHandler);
-    window._phUploadedHandler = e => { if(e.detail && e.detail.jobId===j.id) phRerender(); };
+    window._phUploadedHandler = e => { if(e.detail && e.detail.jobId===j.id) phRerenderSoon(); };
     window.addEventListener('crmphotos:uploaded', window._phUploadedHandler);
 
     // In-app camera: photos go straight to the job, never to the camera roll.
@@ -10030,7 +10059,7 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       if(window.crmPhotos && j._sb && window.sb){
         // Shrinks each photo, makes a thumbnail, uploads (or waits for signal).
         await window.crmPhotos.addFiles(j, sectionKey, images);
-        phRerender();
+        phRerenderSoon();
         toast(navigator.onLine===false ? 'Saved — photos will upload when you have signal' : 'Photos uploaded');
         return;
       }
@@ -12334,6 +12363,12 @@ $('agentViewDrop').addEventListener('click',e=>e.stopPropagation());
   });
 });
 
+
+// Is a finger down / is something scrolling right now? Background redraws wait for this.
+window.__ssTouching=false; window.__ssScrollAt=0;
+document.addEventListener('touchstart',()=>{ window.__ssTouching=true; },{passive:true,capture:true});
+['touchend','touchcancel'].forEach(t=>document.addEventListener(t,e=>{ window.__ssTouching=!!(e.touches&&e.touches.length); window.__ssScrollAt=Date.now(); },{passive:true,capture:true}));
+document.addEventListener('scroll',()=>{ window.__ssScrollAt=Date.now(); },{passive:true,capture:true});
 
 // ── PHONE SEARCH: full-screen, shows matching jobs as you type ──
 const GS_RECENT_KEY='stormshield_gs_recent_v1';
