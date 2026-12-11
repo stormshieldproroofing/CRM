@@ -659,7 +659,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <script src="crm-profit.js"></script>
 <script src="crm-rep.js"></script>
 <script src="crm-weekcal.js"></script>
-<script src="supabase-crm.js?v=13"></script>
+<script src="supabase-crm.js?v=14"></script>
 <script src="crm-photos.js?v=2"></script>
 <script src="crm-scancam.js?v=5"></script>
 <script src="crm-packet.js?v=21"></script>
@@ -4592,6 +4592,7 @@ function jobMatchesSearch(j, q){
 // "safepoint appraisal" = SafePoint jobs in Appraisal.
 function jobSearchText(j){
   let stage='', pipe='', rep='';
+  if(j._cached) return [j.name,j.address,j.phone,j.email,j.claimNum,j.policyNum,j.carrier,j.source,j._st,j._pl,j._rep].filter(Boolean).join(' ').toLowerCase();
   try{ const c=columnsForPipeline(j.pipeline||'insurance').find(c=>c.id===j.col); stage=c?c.name:''; }catch(e){}
   try{ const p=(pipelines||[]).find(p=>p.id===(j.pipeline||'insurance')); pipe=p?p.name:''; }catch(e){}
   try{ const u=(USERS||[]).find(u=>u.id===j.user); rep=u?u.name:''; }catch(e){}
@@ -12246,6 +12247,43 @@ $('agentViewDrop').addEventListener('click',e=>e.stopPropagation());
 const GS_RECENT_KEY='stormshield_gs_recent_v1';
 function gsRecent(){ try{ return JSON.parse(localStorage.getItem(GS_RECENT_KEY)||'[]'); }catch(e){ return []; } }
 function gsRemember(id){ try{ const r=gsRecent().filter(x=>x!==id); r.unshift(id); localStorage.setItem(GS_RECENT_KEY, JSON.stringify(r.slice(0,6))); }catch(e){} }
+// ── Search works before the jobs finish loading ──
+// Each load saves a small list (name, address, phone, claim #, stage) on this
+// device. Opening search before the fresh jobs arrive searches that list, then
+// swaps to the live jobs the moment they land. Cleared on sign out.
+const GS_JOBS_KEY='stormshield_gs_jobs_v1';
+let gsSavedJobs=null;
+function gsSaved(){
+  if(gsSavedJobs) return gsSavedJobs;
+  try{ const a=JSON.parse(localStorage.getItem(GS_JOBS_KEY)||'[]'); gsSavedJobs=Array.isArray(a)?a:[]; }catch(e){ gsSavedJobs=[]; }
+  return gsSavedJobs;
+}
+function gsSaveJobs(){
+  try{
+    const out=(jobs||[]).map(j=>{ const u=gsRep(j); return { _cached:1, id:j.id, name:j.name, address:j.address, phone:j.phone, email:j.email,
+      claimNum:j.claimNum, policyNum:j.policyNum, carrier:j.carrier, source:j.source, pipeline:j.pipeline, col:j.col, user:j.user,
+      potVal:j.potVal, created:j.created, _st:gsStage(j), _sc:gsStageColor(j), _pl:gsPipelineName(j), _rep:u?u.name:'' }; });
+    localStorage.setItem(GS_JOBS_KEY, JSON.stringify(out)); gsSavedJobs=null;
+  }catch(e){}
+}
+function gsJobsReady(){ return !!window.__jobsLoaded; }
+function gsAll(){
+  const live=(typeof jobs!=='undefined'&&jobs)||[];
+  return (gsJobsReady() || live.length) ? live : gsSaved();
+}
+// Tapped a job before the load finished: open it as soon as it is in.
+function gsOpenJob(id){
+  if((jobs||[]).some(j=>j.id===id)){ if(typeof openDetail==='function') openDetail(id); return; }
+  if(gsJobsReady()){ toast('Job not found'); return; }
+  window.__gsPendingOpen=id; toast('Opening…');
+}
+window.onJobsLoaded=function(){
+  gsSaveJobs();
+  const o=document.getElementById('gsOverlay');
+  if(o && o.classList.contains('open')){ try{ gsRender(); }catch(e){} }
+  const id=window.__gsPendingOpen; window.__gsPendingOpen=null;
+  if(id) setTimeout(()=>{ if((jobs||[]).some(j=>j.id===id)){ if(typeof openDetail==='function') openDetail(id); } else toast('That job is no longer in the list'); }, 60);
+};
 window.gsOpen=function(){
   const o=document.getElementById('gsOverlay'); if(!o) return;
   clearTimeout(window.__gsOutT); o.classList.remove('gs-out');
@@ -12272,6 +12310,7 @@ window.gsClose=function(){
 };
 window.gsClear=function(){ const inp=document.getElementById('gsInput'); inp.value=''; gsRender(); inp.focus(); };
 function gsStage(j){
+  if(j._cached) return j._st||'';
   try{ const c=columnsForPipeline(j.pipeline).find(c=>c.id===j.col); return c?c.name:''; }catch(e){ return ''; }
 }
 function gsStageClosed(j){
@@ -12279,10 +12318,12 @@ function gsStageClosed(j){
     return c.closed===true || ['denied','closed-denied','lost-lead','lost_lead'].includes(String(c.id).toLowerCase()) || /lost|denied/i.test(c.name||''); }catch(e){ return false; }
 }
 function gsPipelineName(j){
+  if(j._cached) return j._pl||'';
   try{ if(!Array.isArray(pipelines) || pipelines.length<2) return ''; const p=pipelines.find(p=>p.id===(j.pipeline||'insurance')); return p?p.name:''; }catch(e){ return ''; }
 }
 function gsMatch(j,q){ return jobSmartMatch(j,q); }
 function gsStageColor(j){
+  if(j._cached) return j._sc||'#8B93A3';
   try{ const c=columnsForPipeline(j.pipeline).find(c=>c.id===j.col); if(!c) return '#8B93A3';
     const lost=/lost|denied/i.test(c.name||'') || ['denied','closed-denied','lost-lead','lost_lead'].includes(String(c.id).toLowerCase());   // finished jobs keep their own color
     return lost?'#F87171':(c.color||'#8B93A3'); }catch(e){ return '#8B93A3'; }
@@ -12327,14 +12368,16 @@ window.gsRender=function(){
   const raw=(document.getElementById('gsInput').value||'').trim();
   const q=raw.toLowerCase();
   document.getElementById('gsClear').style.visibility = raw ? 'visible' : 'hidden';
-  const all=(typeof jobs!=='undefined'&&jobs)||[];
+  const all=gsAll();
+  const loading=!gsJobsReady();
   let html='';
   if(!q){
     const rec=gsRecent().map(id=>all.find(j=>j.id===id)).filter(Boolean), qs=gsQueries();
     html = (qs.length ? `<div class="gs-label gs-label-row"><span>Recent searches</span><button type="button" class="gs-clearq" onclick="gsClearQueries()">Clear</button></div>
         <div class="gs-chips">${qs.map(t=>`<button type="button" class="gs-chip" data-gs-q="${escapeHtml(t)}"><i class="ti ti-clock"></i>${escapeHtml(t)}</button>`).join('')}</div>` : '')
       + (rec.length ? `<div class="gs-label">Recently opened</div>`+rec.map(j=>gsRow(j,'')).join('') : '')
-      || `<div class="gs-empty"><i class="ti ti-search"></i>Search by name, address, phone, email, claim #, policy #, carrier or stage.</div>`;
+      || (loading && !all.length ? `<div class="gs-empty"><i class="ti ti-loader-2"></i>Loading jobs… start typing, results show as soon as they are in.</div>`
+      : `<div class="gs-empty"><i class="ti ti-search"></i>Search by name, address, phone, email, claim #, policy #, carrier or stage.</div>`);
   } else if(window.__gsList && window.__gsList.q===raw){
     box.innerHTML=gsListHTML(all.filter(j=>gsMatch(j,q)), q, raw);
     gsWireList(box, raw);
@@ -12347,6 +12390,7 @@ window.gsRender=function(){
     hits.sort((a,b)=>((b.name||'').toLowerCase().startsWith(q))-((a.name||'').toLowerCase().startsWith(q)));
     html = hits.length
       ? `<div class="gs-label gs-label-row"><span>${hits.length} ${hits.length===1?'job':'jobs'}</span>${hits.length>1?`<button type="button" class="gs-clearq" onclick="gsShowList()">${gsIsDesktop()?'See all in Jobs list':'See all as a list'}</button>`:''}</div>`+hits.slice(0,50).map(j=>gsRow(j,q)).join('')+(hits.length>50?`<div class="gs-more">Showing first 50 — keep typing to narrow it down</div>`:'')
+      : loading ? `<div class="gs-empty"><i class="ti ti-loader-2"></i>Loading jobs… results for “${escapeHtml(raw)}” will show in a moment.</div>`
       : `<div class="gs-empty"><i class="ti ti-mood-empty"></i>No jobs match “${escapeHtml(raw)}”.</div>`;
   }
   if(q && gsIsDesktop()){
@@ -12355,7 +12399,7 @@ window.gsRender=function(){
   box.innerHTML=html;
   box.querySelectorAll('[data-gs-id]').forEach(r=>r.addEventListener('click',()=>{
     const id=r.dataset.gsId; gsRemember(id); if(raw) gsRememberQuery(raw); gsClose();
-    if(typeof openDetail==='function') openDetail(id);
+    gsOpenJob(id);
   }));
   box.querySelectorAll('[data-gs-q]').forEach(b=>b.addEventListener('click',()=>gsUseQuery(b.dataset.gsQ)));
   const add=box.querySelector('[data-gs-add]');
@@ -12395,7 +12439,7 @@ function gsListHTML(hits, q, raw){
     <button type="button" class="gs-tojobs" data-gs-jobs><i class="ti ti-list"></i>Open in Jobs list</button>`;
 }
 function gsWireList(box, raw){
-  box.querySelectorAll('[data-gs-id]').forEach(r=>r.addEventListener('click',()=>{ const id=r.dataset.gsId; gsRemember(id); gsRememberQuery(raw); gsClose(); if(typeof openDetail==='function') openDetail(id); }));
+  box.querySelectorAll('[data-gs-id]').forEach(r=>r.addEventListener('click',()=>{ const id=r.dataset.gsId; gsRemember(id); gsRememberQuery(raw); gsClose(); gsOpenJob(id); }));
   box.querySelectorAll('[data-gs-stage]').forEach(b=>b.addEventListener('click',()=>{ window.__gsList.stage=b.dataset.gsStage; gsRender(); }));
   box.querySelector('[data-gs-sort]')?.addEventListener('change',e=>{ window.__gsList.sort=e.target.value; gsRender(); });
   box.querySelector('[data-gs-jobs]')?.addEventListener('click',()=>gsOpenJobsList(raw));
