@@ -396,7 +396,7 @@
     { re: /^depEditOpen\(/, label: 'Edit', icon: 'ti-pencil' },
     { re: /^openDepositCheck\(/, label: 'View check photo', icon: 'ti-photo' },
     { re: /^depDelete\(/, label: 'Delete', icon: 'ti-trash', danger: true },
-    { re: /^openExpenseInvoice\(/, label: 'View receipt / invoice', icon: 'ti-paperclip' },
+    // The receipt paperclip stays on the row itself (one tap to view), not in the ⋯ menu.
     { re: /^openPmPaidModal\(/, label: 'Add / change check #', icon: 'ti-hash' },
     { re: /^printPmFeeReceipt\(/, label: 'Print PM fee receipt', icon: 'ti-printer' },
     { re: /^expDelete\(/, label: 'Delete', icon: 'ti-trash', danger: true },
