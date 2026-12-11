@@ -8056,6 +8056,9 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
                 <button id="expAddToggle" style="width:100%;padding:9px;border-radius:7px;border:1px dashed var(--border);background:none;color:var(--brand-light);font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;font-family:'Barlow',sans-serif;transition:border-color 0.12s,background 0.12s" onmouseover="this.style.borderColor='var(--brand-light)';this.style.background='rgba(77,157,224,0.06)'" onmouseout="this.style.borderColor='var(--border)';this.style.background='none'">
                   <i class="ti ti-plus" style="font-size:13px" aria-hidden="true"></i>Add Expense
                 </button>
+                <button id="expAllRcptBtn" type="button" onclick="expDownloadAllReceipts(this)" style="display:none;width:100%;margin-top:6px;padding:9px;border-radius:7px;border:1px solid var(--border);background:none;color:var(--brand-light);font-size:12px;font-weight:600;cursor:pointer;font-family:'Barlow',sans-serif">
+                  <i class="ti ti-download" style="margin-right:6px" aria-hidden="true"></i><span>Download all receipts</span>
+                </button>
                 <button id="abcImportBtn" style="width:100%;margin-top:6px;padding:9px;border-radius:7px;border:1px solid rgba(249,115,22,0.3);background:rgba(249,115,22,0.08);color:#F97316;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;font-family:'Barlow',sans-serif" onclick="document.getElementById('abcInvoiceFile').click()">
                   <i class="ti ti-file-upload" style="font-size:13px" aria-hidden="true"></i>Upload Invoice (PDF)
                 </button>
@@ -8845,6 +8848,14 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       const netTotal=totalCosts-totalReturns;
       const expCount=exps.length;
 
+      // "Download all receipts" shows once at least one expense has a receipt attached
+      const arb=$('expAllRcptBtn');
+      if(arb){
+        const n=expReceiptRecs(j2).length;
+        arb.style.display=n?'block':'none'; arb._file=null;
+        const lab=arb.querySelector('span'); if(lab) lab.textContent=`Download all receipts (${n})`;
+      }
+
       // Summary line in accordion header
       const esl=$('expSummaryLine');
       if(esl) esl.textContent=expCount?expCount+' item'+(expCount>1?'s':'')+' · Net: $'+fmtExp(netTotal):'No expenses yet';
@@ -8993,6 +9004,86 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
           || list.find(f=>f && link.path && f.path===link.path)
           || list.find(f=>f && link.name && f.name===link.name) || null;
     }
+    // Every receipt / invoice attached to this job's expenses, in expense order, no repeats.
+    function expReceiptRecs(j){
+      const out=[], seen=new Set();
+      (j&&j.expenses||[]).forEach(e=>{
+        if(!e || !e.invoiceFile) return;
+        const rec=expFindReceiptRec(j, e.invoiceFile); if(!rec) return;
+        const key=rec.id||rec.path||rec.name; if(seen.has(key)) return;
+        seen.add(key); out.push(rec);
+      });
+      return out;
+    }
+    async function expReceiptBytes(rec){
+      let url=rec.url;
+      if(!url && rec.path){
+        if(rec.storage==='r2' && window.crmPhotos){ url=(await window.crmPhotos.signR2([rec.path]))[rec.path]; }
+        else { const { data }=await window.sb.storage.from('job-files').createSignedUrl(rec.path, 600); url=data&&data.signedUrl; }
+      }
+      if(!url) throw new Error('no link');
+      const r=await fetch(url); if(!r.ok) throw new Error('HTTP '+r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    }
+    // One PDF with every receipt on the job, ready to print. PDFs keep their pages;
+    // photos get a letter page each.
+    window.expDownloadAllReceipts=async function(btn){
+      const lab=btn&&btn.querySelector('span'), say=t=>{ if(lab) lab.textContent=t; };
+      // iPhone: sharing needs its own tap after the PDF is built
+      if(btn && btn._file){
+        try{ await navigator.share({ files:[btn._file], title:btn._file.name.replace(/\.pdf$/,'') }); }catch(e){}
+        return;
+      }
+      if(btn && btn._busy) return;
+      const j=curJob(); if(!j) return;
+      const recs=expReceiptRecs(j);
+      if(!recs.length){ toast('No receipts attached to these expenses'); return; }
+      if(!window.PDFLib){ toast('Still loading — try again in a moment'); return; }
+      if(btn) btn._busy=true;
+      const restore=`Download all receipts (${recs.length})`;
+      const { PDFDocument }=window.PDFLib;
+      const out=await PDFDocument.create();
+      let failed=0;
+      for(let k=0;k<recs.length;k++){
+        say(`Getting receipt ${k+1} of ${recs.length}…`);
+        try{
+          const bytes=await expReceiptBytes(recs[k]);
+          const isPdf=bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46;   // %PDF
+          if(isPdf){
+            const src=await PDFDocument.load(bytes,{ ignoreEncryption:true });
+            (await out.copyPages(src, src.getPageIndices())).forEach(pg=>out.addPage(pg));
+          } else {
+            let img;
+            if(bytes[0]===0xFF&&bytes[1]===0xD8) img=await out.embedJpg(bytes);
+            else if(bytes[0]===0x89&&bytes[1]===0x50) img=await out.embedPng(bytes);
+            else {   // other photo types: redraw as JPEG
+              const bmp=await createImageBitmap(new Blob([bytes]));
+              const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height; c.getContext('2d').drawImage(bmp,0,0);
+              const jb=await new Promise(res=>c.toBlob(res,'image/jpeg',0.9));
+              img=await out.embedJpg(new Uint8Array(await jb.arrayBuffer()));
+            }
+            const W=612,H=792,M=36, sc=Math.min((W-2*M)/img.width,(H-2*M)/img.height,1.5);
+            const w=img.width*sc,h=img.height*sc;
+            out.addPage([W,H]).drawImage(img,{ x:(W-w)/2, y:H-M-h, width:w, height:h });
+          }
+        }catch(err){ failed++; console.warn('receipt skipped', recs[k]&&recs[k].name, err); }
+      }
+      if(btn) btn._busy=false;
+      if(out.getPageCount()===0){ say(restore); toast('Could not load the receipts — check your connection and try again'); return; }
+      const name=`${String(j.name||'Job').replace(/[^\w .-]+/g,'').trim()||'Job'} - Receipts.pdf`;
+      const file=new File([await out.save()], name, { type:'application/pdf' });
+      const note=failed?` · ${failed} could not be added`:'';
+      const touch=window.matchMedia&&window.matchMedia('(pointer:coarse)').matches;
+      if(touch && navigator.canShare && navigator.canShare({ files:[file] })){
+        if(btn) btn._file=file;
+        say('Receipts ready — tap to share or print'); toast(`${recs.length-failed} receipts in one PDF${note}`);
+        return;
+      }
+      const url=URL.createObjectURL(file), a=document.createElement('a');
+      a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+      say(restore); toast(`Saved ${name}${note}`);
+    };
     window.openExpenseInvoice=function(i){
       const j=curJob(); if(!j) return;
       const e=(j.expenses||[])[i]; if(!e || !e.invoiceFile) return;
