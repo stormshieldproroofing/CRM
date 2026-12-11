@@ -17689,6 +17689,35 @@ function printSubVoucher(j, sub, c, checkNo, extraLines){
   const win = window.open('', '_blank');
   if(!win){ toast('Allow pop-ups to print'); return; }
 
+  // Computers: a real PDF, one sheet per copy with folds on true thirds (see buildTriFoldReceiptPdf).
+  if(receiptAsPdf()){
+    const xl = (extraLines || []).filter(l => (parseFloat(l.amount)||0) > 0);
+    const rows = [];
+    if(!c.repair) (c.tiers || []).filter(t => t.sq > 0).forEach(t => rows.push([`${t.label||'Labor'} — ${t.sq} sq × $${t.rateAll||t.rate}/sq${t.rateParts&&t.rateParts.length>1?' ('+t.rateParts.join(' + ')+')':''}`, fmt(t.sq*(t.rateAll||t.rate))]));
+    if(c.decking) rows.push([`Decking replacement — ${c.sheets} sheets × $${SUB_PAY.perSheet}`, fmt(c.decking)]);
+    xl.forEach(l => rows.push([l.desc || 'Additional work', fmt(parseFloat(l.amount)||0)]));
+    if(c.repair && !xl.length && !c.decking) rows.push([`${c.payLabel} — see additional work`, '—']);
+    const co = ci.name || 'company', total = fmt(c.total);
+    const issued = `Check #${checkNo || '____________'} issued ${today} · Amount ${total}`;
+    openReceiptPdfIn(win, () => buildTriFoldReceiptPdf({
+      title: 'Payment Receipt',
+      docTitle: 'Payment Receipt' + (sub ? ' - ' + sub.name : '') + (addr ? ' - ' + addr.split(',')[0] : ''),
+      meta: [['Date:', today], ['Check #:', checkNo || '']],
+      payTo: [sub?.name || '_______________________', sub?.phone, sub?.specialty],
+      job: [j?.name, addr],
+      breakdownLabel: c.repair ? `${c.payLabel} Breakdown` : 'Labor Breakdown',
+      rows, total,
+      signLabel: 'Subcontractor signature / date',
+      issued, checkLine: `Amount: ${total}${checkNo ? ' · Check #' + checkNo : ''}`,
+      copies: [
+        ["Subcontractor's Copy — keep with your check", 'check'],
+        ['Office Copy — retained by ' + co, 'Retain this signed original for company records.'],
+        ['Accounting Copy — file with payables', 'Forward this copy to accounting for bookkeeping and reconciliation.'],
+      ],
+    }));
+    return;
+  }
+
   const headBlock = (tag) => `
       <div class="v-copytag">${tag}</div>
       <div class="v-head">
@@ -18462,9 +18491,14 @@ window.printCommVoucher = printCommVoucher;
 // ── PM fee payment receipt ─────────────────────────────────────────
 // Same fold-in-thirds layout as the commission statement: Project Manager's
 // copy (with a spot to tape the check), Office copy, Accounting copy.
-// PM fee receipt as a PDF: three letter pages (PM copy, office copy, accounting copy),
-// each split into exact thirds for a tri-fold. Sizes are in points (72 = 1 inch).
-async function buildPmFeeReceiptPdf(j, pm){
+// Payment receipts as PDFs (PM fee, sub labor): three letter pages (payee copy with a
+// place to tape the check, office copy, accounting copy), each split into exact thirds
+// for a tri-fold. A PDF page is exactly one sheet, so a copy can't spill onto a second
+// sheet the way the web-page receipts could. Sizes are in points (72 = 1 inch).
+//   spec = { title, unpaid, draftNote, meta:[[label,value]], payTo:[lines], job:[lines],
+//            breakdownLabel, rows:[[label, amountText]], total, signLabel, issued,
+//            checkLine, copies:[[tag, 'check' | note]] }
+async function buildTriFoldReceiptPdf(spec){
   const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
   const doc = await PDFDocument.create();
   const F = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold), I = await doc.embedFont(StandardFonts.HelveticaOblique);
@@ -18478,15 +18512,7 @@ async function buildPmFeeReceiptPdf(j, pm){
       return okCh[ch];
     }).join('').trim();
   const ci = getCompanyInfo();
-  const amount = parseFloat(j.pmFee != null ? j.pmFee : 250) || 0;
-  const paid = !!j.pmFeePaid, draft = !paid;
-  const payDate = (paid && j.pmFeePaidDate) ? new Date(j.pmFeePaidDate + 'T12:00:00') : new Date();
-  const dateText = payDate.toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
-  const method = paid ? (j.pmFeePaidMethod || 'Check') : '';
-  const notes = paid ? (j.pmFeePaidNotes || '') : '';
-  const checkNo = safe(paySplitCheck(notes).checkNo || (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '');
-  const addr = (j.address && j.address !== '—') ? j.address : '';
-  const money = safe(_cvMoney(amount)), pmName = safe(pm.name || ''), coName = safe(ci.name || '');
+  const coName = safe(ci.name || '');
   let logo = null;
   try{
     if(ci.logoDataUrl){
@@ -18497,20 +18523,30 @@ async function buildPmFeeReceiptPdf(j, pm){
   }catch(e){ logo = null; }
 
   const W = 612, H = 792, T = H / 3, L = 44, R = W - 44;
-  const copies = [
-    ["Project Manager's Copy — keep with your check", 'check'],
-    ['Office Copy — retained by ' + (coName || 'company'), 'Retain this signed original for company records.'],
-    ['Accounting Copy — file with payroll', 'Forward this copy to accounting for payroll and reconciliation.'],
-  ];
-  copies.forEach(([tag, third]) => {
-    const pg = doc.addPage([W, H]);
+  const allRows = (spec.rows || []).map(r => [safe(r[0]), safe(r[1])]);
+  // How many breakdown lines fit in the middle third (the payee copy also holds the
+  // signature lines there). Lines tighten up first; past that the panel shows the
+  // first few plus a pointer, and every line is listed on an extra page at the end.
+  const FIT = 11;
+  const overflow = allRows.length > FIT;
+  const rows = overflow ? allRows.slice(0, FIT - 1).concat([['… plus ' + (allRows.length - (FIT - 1)) + ' more lines — see the itemized page', '']]) : allRows;
+  const pitch = rows.length <= 7 ? 14 : rows.length <= 9 ? 12 : 10.5, rowSize = rows.length <= 7 ? 9.5 : rows.length <= 9 ? 8.5 : 7.5;
+
+  const tools = pg => {
     // y is measured down from the top of the sheet
-    const text = (t, x, y, o) => { o = o || {}; const f = o.font || F, size = o.size || 10; let str = safe(t);
-      if(o.max){ while(str.length > 1 && f.widthOfTextAtSize(str, size) > o.max) str = str.slice(0, -2).trimEnd() + '…'; if(!okCh['…']) str = str.replace(/…$/, '...'); }
+    const text = (t, x, y, o) => { o = o || {}; const f = o.font || F; let size = o.size || 10, str = safe(t);
+      if(o.max){ while(size > (o.minSize || size) && f.widthOfTextAtSize(str, size) > o.max) size -= 0.5;
+        while(str.length > 4 && f.widthOfTextAtSize(str, size) > o.max) str = str.slice(0, -4).trimEnd() + '...'; }
       const w = f.widthOfTextAtSize(str, size);
       pg.drawText(str, { x: o.right ? x - w : o.center ? x - w / 2 : x, y: H - y, size, font: f, color: o.color || BLACK }); return w; };
     const line = (x1, y1, x2, y2, o) => pg.drawLine(Object.assign({ start:{ x:x1, y:H-y1 }, end:{ x:x2, y:H-y2 }, thickness:0.7, color:BLACK }, o || {}));
     const label = (t, x, y) => text(String(t).toUpperCase(), x, y, { font:B, size:7.5, color:NAVY });
+    return { text, line, label };
+  };
+
+  (spec.copies || []).forEach(([tag, third]) => {
+    const pg = doc.addPage([W, H]);
+    const { text, line, label } = tools(pg);
 
     // fold lines at exactly one third and two thirds
     [T, 2*T].forEach(y => { line(0, y, W - 34, y, { thickness:0.5, color:LIGHT, dashArray:[3,3] }); text('FOLD', W - 30, y + 2, { size:5.5, color:LIGHT }); });
@@ -18523,51 +18559,119 @@ async function buildPmFeeReceiptPdf(j, pm){
     if(logo){ const lh = 40, lw = Math.min(70, logo.width * lh / logo.height); pg.drawImage(logo, { x:L, y:H-96, width:lw, height:lh }); cx = L + lw + 10; }
     text(coName, cx, 68, { font:B, size:13, color:NAVY, max:270 });
     [ci.address, ci.cityStateZip, ci.phone].filter(Boolean).forEach((t, n) => text(t, cx, 80 + n*10.5, { size:8, max:270 }));
-    const tw = text('PAYMENT RECEIPT', R, 68, { font:B, size:13, color:NAVY, right:true });
-    if(draft) text('(UNPAID)', R - tw - 6, 68, { font:B, size:13, color:RED, right:true });
-    const meta = [['Date:', dateText]]; if(checkNo) meta.push(['Check #:', checkNo]); if(method && method !== 'Check') meta.push(['Method:', method]);
-    meta.forEach(([k, v], n) => { const vw = text(v, R, 82 + n*12, { size:9, right:true }); text(k, R - vw - 4, 82 + n*12, { font:B, size:9, color:NAVY, right:true }); });
+    const tw = text(String(spec.title || 'Payment Receipt').toUpperCase(), R, 68, { font:B, size:13, color:NAVY, right:true });
+    if(spec.unpaid) text('(UNPAID)', R - tw - 6, 68, { font:B, size:13, color:RED, right:true });
+    (spec.meta || []).filter(m => m && m[1]).forEach(([k, v], n) => { const vw = text(v, R, 82 + n*12, { size:9, right:true }); text(k, R - vw - 4, 82 + n*12, { font:B, size:9, color:NAVY, right:true }); });
     line(L, 108, R, 108, { thickness:2.2, color:NAVY });
     const col2 = L + (R - L) / 2 + 8;
     label('Pay to', L, 126); label('Job', col2, 126);
-    text(pmName || '_______________________', L, 140, { font:B, size:10, max:240 });
-    [pm.phone, 'Project Manager'].filter(Boolean).forEach((t, n) => text(t, L, 153 + n*13, { size:10, max:240 }));
-    [j.name, addr, j.claimNum ? 'Claim #' + j.claimNum : ''].filter(Boolean).forEach((t, n) => text(t, col2, 140 + n*13, { size:10, max:R - col2 }));
+    (spec.payTo || []).filter(Boolean).forEach((t, n) => text(t, L, 140 + n*13, { font: n ? F : B, size:10, max:240, minSize:8 }));
+    (spec.job || []).filter(Boolean).forEach((t, n) => text(t, col2, 140 + n*13, { size:10, max:R - col2, minSize:8 }));
 
     // ── middle third: the money ──
     const m0 = T;
-    label('Payment breakdown', L, m0 + 30);
-    text('Project management fee', L + 6, m0 + 48, { size:9.5 }); text(money, R - 6, m0 + 48, { size:9.5, right:true });
-    line(L, m0 + 56, R, m0 + 56, { thickness:1.6, color:NAVY });
-    text('TOTAL PAYMENT', L + 6, m0 + 73, { font:B, size:12, color:NAVY }); text(money, R - 6, m0 + 73, { font:B, size:12, color:NAVY, right:true });
-    if(draft) text('Not yet marked paid in Payroll — record the payment to finalize this receipt.', L, m0 + 92, { size:8, color:GREY });
-    const sign = y => { const mid = L + (R - L) / 2;
-      line(L, y, mid - 14, y); line(mid + 14, y, R, y);
-      text('Project manager signature / date', L, y + 11, { size:8, color:GREY });
-      text('Approved by / date — ' + coName, mid + 14, y + 11, { size:8, color:GREY, max:R - mid - 14 }); };
+    label(spec.breakdownLabel || 'Payment breakdown', L, m0 + 30);
+    let y = m0 + 48;
+    rows.forEach(([lab, amt]) => {
+      const aw = amt ? text(amt, R - 6, y, { size:rowSize, right:true }) : 0;
+      text(lab, L + 6, y, { size:rowSize, max:R - L - 24 - aw, minSize:7, color: amt ? BLACK : GREY });
+      line(L, y + pitch * 0.38, R, y + pitch * 0.38, { thickness:0.3, color:rgb(0.88,0.88,0.88) });
+      y += pitch;
+    });
+    y += 2 - pitch * 0.62;
+    line(L, y, R, y, { thickness:1.6, color:NAVY });
+    text('TOTAL PAYMENT', L + 6, y + 17, { font:B, size:12, color:NAVY }); text(spec.total, R - 6, y + 17, { font:B, size:12, color:NAVY, right:true });
+    if(spec.draftNote) text(spec.draftNote, L, y + 34, { size:8, color:GREY, max:R - L });
+    const sign = sy => { const mid = L + (R - L) / 2;
+      line(L, sy, mid - 14, sy); line(mid + 14, sy, R, sy);
+      text(spec.signLabel || 'Signature / date', L, sy + 11, { size:8, color:GREY });
+      text('Approved by / date — ' + coName, mid + 14, sy + 11, { size:8, color:GREY, max:R - mid - 14 }); };
 
     // ── bottom third ──
     const b0 = 2 * T;
     if(third === 'check'){
-      sign(m0 + 150);
+      sign(Math.max(m0 + 150, Math.min(y + 62, b0 - 22)));
       // outline of a business check (8.25in x 3in is wider than the printable sheet, so 7.8in x 3in)
       const zw = 7.8 * 72, zh = 3 * 72, zx = (W - zw) / 2, zy = b0 + (T - zh) / 2;
       pg.drawRectangle({ x:zx, y:H - zy - zh, width:zw, height:zh, borderColor:GREY, borderWidth:1, borderDashArray:[4,3] });
-      const c = 12; [[zx, zy, 1, 1], [zx + zw, zy, -1, 1], [zx, zy + zh, 1, -1], [zx + zw, zy + zh, -1, -1]].forEach(([x, y, dx, dy]) => { line(x, y, x + c*dx, y, { thickness:1.6, color:GREY }); line(x, y, x, y + c*dy, { thickness:1.6, color:GREY }); });
+      const c = 12; [[zx, zy, 1, 1], [zx + zw, zy, -1, 1], [zx, zy + zh, 1, -1], [zx + zw, zy + zh, -1, -1]].forEach(([x, yy, dx, dy]) => { line(x, yy, x + c*dx, yy, { thickness:1.6, color:GREY }); line(x, yy, x, yy + c*dy, { thickness:1.6, color:GREY }); });
       text('tape check top edge here', W / 2, zy + 11, { size:7, color:LIGHT, center:true });
       text('ATTACH CHECK HERE', W / 2, zy + zh / 2 - 8, { font:B, size:13, color:LIGHT, center:true });
       text('Business check 8.25" x 3" · tape the TOP edge', W / 2, zy + zh / 2 + 8, { size:9, color:LIGHT, center:true });
-      text('Amount: ' + money + (checkNo ? ' · Check #' + checkNo : '') + ' · Pay to ' + pmName, W / 2, zy + zh / 2 + 24, { size:10, color:GREY, center:true, max:zw - 40 });
+      text(spec.checkLine || '', W / 2, zy + zh / 2 + 24, { size:10, color:GREY, center:true, max:zw - 40 });
     } else {
-      const issued = ((method === 'Check' || !method) ? 'Check #' + (checkNo || '____________') : method) + ' ' + (paid ? 'issued' : 'to be issued') + ' ' + dateText + ' · Amount ' + money + ' · Pay to ' + pmName;
       pg.drawRectangle({ x:L, y:H - (b0 + 54), width:R - L, height:26, borderColor:LIGHT, borderWidth:0.7, color:rgb(0.98,0.98,0.98) });
-      text(issued, L + 8, b0 + 45, { size:9, max:R - L - 16 });
+      text(spec.issued || '', L + 8, b0 + 45, { size:9, max:R - L - 16, minSize:7.5 });
       sign(b0 + 110);
       text(third, L, b0 + 150, { font:I, size:7.5, color:GREY });
     }
   });
-  doc.setTitle(safe('Payment Receipt - ' + (pm.name || '') + (addr ? ' - ' + addr.split(',')[0] : '')));
+
+  // Very long breakdowns: every line, once, on its own page(s) at the end.
+  if(overflow){
+    let pg = null, t = null, y = 0;
+    allRows.forEach(([lab, amt], n) => {
+      if(!pg || y > H - 70){
+        pg = doc.addPage([W, H]); t = tools(pg);
+        t.text(coName, L, 50, { font:B, size:13, color:NAVY });
+        t.text('ITEMIZED BREAKDOWN' + (n ? ' (CONTINUED)' : ''), R, 50, { font:B, size:11, color:NAVY, right:true });
+        t.text([].concat(spec.payTo || []).filter(Boolean)[0] + ' · ' + ([].concat(spec.job || []).filter(Boolean).join(' · ')), L, 66, { size:9, color:GREY, max:R - L });
+        t.line(L, 74, R, 74, { thickness:2.2, color:NAVY }); y = 94;
+      }
+      const aw = t.text(amt, R - 6, y, { size:9.5, right:true });
+      t.text(lab, L + 6, y, { size:9.5, max:R - L - 24 - aw, minSize:7 });
+      t.line(L, y + 5, R, y + 5, { thickness:0.3, color:rgb(0.88,0.88,0.88) }); y += 15;
+    });
+    t.line(L, y, R, y, { thickness:1.6, color:NAVY });
+    t.text('TOTAL PAYMENT', L + 6, y + 17, { font:B, size:12, color:NAVY }); t.text(spec.total, R - 6, y + 17, { font:B, size:12, color:NAVY, right:true });
+  }
+  doc.setTitle(safe(spec.docTitle || spec.title || 'Payment Receipt'));
   return await doc.save();
+}
+window.buildTriFoldReceiptPdf = buildTriFoldReceiptPdf;
+
+// Open a receipt PDF in a tab that was already opened by the tap.
+function openReceiptPdfIn(win, build){
+  try{ win.document.write('<p style="font-family:sans-serif;padding:20px">Preparing receipt…</p>'); }catch(e){}
+  build().then(bytes => {
+    win.location.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
+  }).catch(err => {
+    console.warn('receipt PDF failed', err);
+    try{ win.close(); }catch(e){}
+    toast('Could not build the PDF — try again');
+  });
+}
+// Receipts open as PDFs on computers; phones keep the web-page version.
+function receiptAsPdf(){ return !!window.PDFLib && !(window.matchMedia && window.matchMedia('(pointer:coarse)').matches); }
+
+async function buildPmFeeReceiptPdf(j, pm){
+  const amount = parseFloat(j.pmFee != null ? j.pmFee : 250) || 0;
+  const paid = !!j.pmFeePaid;
+  const payDate = (paid && j.pmFeePaidDate) ? new Date(j.pmFeePaidDate + 'T12:00:00') : new Date();
+  const dateText = payDate.toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
+  const method = paid ? (j.pmFeePaidMethod || 'Check') : '';
+  const notes = paid ? (j.pmFeePaidNotes || '') : '';
+  const checkNo = paySplitCheck(notes).checkNo || (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '';
+  const addr = (j.address && j.address !== '—') ? j.address : '';
+  const money = _cvMoney(amount), co = getCompanyInfo().name || 'company';
+  return buildTriFoldReceiptPdf({
+    title: 'Payment Receipt', unpaid: !paid,
+    docTitle: 'Payment Receipt - ' + (pm.name || '') + (addr ? ' - ' + addr.split(',')[0] : ''),
+    draftNote: paid ? '' : 'Not yet marked paid in Payroll — record the payment to finalize this receipt.',
+    meta: [['Date:', dateText], ['Check #:', checkNo], ['Method:', (method && method !== 'Check') ? method : '']],
+    payTo: [pm.name || '_______________________', pm.phone, 'Project Manager'],
+    job: [j.name, addr, j.claimNum ? 'Claim #' + j.claimNum : ''],
+    breakdownLabel: 'Payment breakdown',
+    rows: [['Project management fee', money]], total: money,
+    signLabel: 'Project manager signature / date',
+    issued: ((method === 'Check' || !method) ? 'Check #' + (checkNo || '____________') : method) + ' ' + (paid ? 'issued' : 'to be issued') + ' ' + dateText + ' · Amount ' + money + ' · Pay to ' + (pm.name || ''),
+    checkLine: 'Amount: ' + money + (checkNo ? ' · Check #' + checkNo : '') + ' · Pay to ' + (pm.name || ''),
+    copies: [
+      ["Project Manager's Copy — keep with your check", 'check'],
+      ['Office Copy — retained by ' + co, 'Retain this signed original for company records.'],
+      ['Accounting Copy — file with payroll', 'Forward this copy to accounting for payroll and reconciliation.'],
+    ],
+  });
 }
 window.buildPmFeeReceiptPdf = buildPmFeeReceiptPdf;
 
@@ -18584,18 +18688,7 @@ function printPmFeeReceipt(jobId){
   // no matter which browser or printer margins are in use. (The web-page version
   // below depended on the browser's print margins and spilled onto a second sheet
   // in some of them.) Phones keep the web-page version.
-  const coarse = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
-  if(window.PDFLib && !coarse){
-    try{ win.document.write('<p style="font-family:sans-serif;padding:20px">Preparing receipt…</p>'); }catch(e){}
-    buildPmFeeReceiptPdf(j, pm).then(bytes => {
-      win.location.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
-    }).catch(err => {
-      console.warn('PM receipt PDF failed, using the web version', err);
-      try{ win.close(); }catch(e){}
-      toast('Could not build the PDF — try again');
-    });
-    return;
-  }
+  if(receiptAsPdf()){ openReceiptPdfIn(win, () => buildPmFeeReceiptPdf(j, pm)); return; }
 
   const ci = getCompanyInfo();
   const accent = '#1a3a6a';
