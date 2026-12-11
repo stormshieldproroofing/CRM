@@ -975,3 +975,7 @@ html.ui-new .rd-pay-btn.red{flex:2;border:0;background:#F87171;color:#2A0A0A;fon
 html.ui-new .rd-pay-btn.warn{border-color:rgba(248,113,113,.5);color:#FCA5A5}
 html.ui-new .rd-pay-btn.wide{flex:1.4;font-size:14px}
 html.ui-new .rd-pay-foot + .rd-pay-foot{margin-top:10px}
+
+/* Expense rows: the receipt paperclip sits on the row, same tap size as the ⋯ button */
+html.ui-new .rd-fin-slot button[aria-label="View attached receipt"]{width:36px!important;height:36px!important;min-height:0!important;border-radius:9px!important;flex-shrink:0}
+html.ui-new .rd-fin-slot button[aria-label="View attached receipt"] svg{width:17px;height:17px}
