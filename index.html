@@ -646,7 +646,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
   document.write('<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">'
     +'<link rel="stylesheet" href="redesign.css?v=48">'
     +'<script src="redesign.js?v=10"><\/script>'
-    +'<script src="redesign-job.js?v=31"><\/script>');
+    +'<script src="redesign-job.js?v=32"><\/script>');
 }catch(e){}})();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -1008,7 +1008,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <div id="commPaidModalBg" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:300;align-items:center;justify-content:center;padding:20px">
   <div style="background:#141927;border:1px solid var(--border);border-radius:10px;width:440px;max-width:100%;padding:20px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-      <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;color:#fff">Record Commission Payment</div>
+      <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;color:#fff" id="commPaidTitle">Record Commission Payment</div>
       <button id="commPaidClose" class="icon-btn"><i class="ti ti-x"></i></button>
     </div>
     <div id="commPaidJobInfo" style="font-size:11px;color:var(--muted);margin-bottom:14px;line-height:1.5;padding:10px;background:#1A1F2E;border-radius:6px"></div>
@@ -1025,7 +1025,8 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
           <option value="Other">Other</option>
         </select></div>
       </div>
-      <div><label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;display:block;margin-bottom:3px">Reference / Notes</label><input id="commPaidNotes" placeholder="Check #, memo, etc." style="width:100%;background:#1E253A;border:1px solid var(--border);border-radius:6px;padding:7px 9px;font-size:12px;color:var(--brand);outline:none"></div>
+      <div id="commPaidCheckWrap"><label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;display:block;margin-bottom:3px">Check #</label><input id="commPaidCheckNo" type="text" inputmode="numeric" autocomplete="off" data-no-calc="true" placeholder="e.g. 1042" style="width:100%;background:#1E253A;border:1px solid var(--border);border-radius:6px;padding:7px 9px;font-size:12px;color:var(--brand);outline:none"></div>
+      <div><label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;display:block;margin-bottom:3px">Reference / Notes</label><input id="commPaidNotes" placeholder="Memo (optional)" style="width:100%;background:#1E253A;border:1px solid var(--border);border-radius:6px;padding:7px 9px;font-size:12px;color:var(--brand);outline:none"></div>
     </div>
     <div style="display:flex;gap:8px;margin-top:18px">
       <div style="flex:1"></div>
@@ -8930,7 +8931,7 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
               <div id="exp-view-${e.origIdx}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;gap:6px">
                 <span onclick="expEditOpen(${e.origIdx})" style="font-size:11px;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer" title="Click to edit · ${e.desc||cat}">${e.desc||cat}${e.teamMemberName && !(e.desc||'').includes(e.teamMemberName) ? `<span style="opacity:.75"> · ${escapeHtml(e.teamMemberName)}</span>` : ''}</span>
                 <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
-                  ${(e._src==='pm' && e.paid) ? `<button onclick="printPmFeeReceipt(openJobId)" title="Print PM fee payment receipt" aria-label="Print PM fee payment receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(232,121,249,0.35);background:rgba(232,121,249,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#E879F9;padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>` : ''}
+                  ${(e._src==='pm' && e.paid && isAdmin()) ? `<button onclick="openPmPaidModal(openJobId)" title="Add or change check #" aria-label="Add or change check number" style="width:22px;height:22px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font-size:11px;line-height:1">#</button>` : ''}${(e._src==='pm' && e.paid) ? `<button onclick="printPmFeeReceipt(openJobId)" title="Print PM fee payment receipt" aria-label="Print PM fee payment receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(232,121,249,0.35);background:rgba(232,121,249,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#E879F9;padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>` : ''}
                   ${e.invoiceFile ? `<button onclick="openExpenseInvoice(${e.origIdx})" title="Preview receipt / invoice: ${escapeHtml(e.invoiceFile.name||'receipt')}" aria-label="View attached receipt" style="width:30px;height:26px;border-radius:6px;border:1px solid rgba(77,157,224,0.55);background:rgba(77,157,224,0.2);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#8CC8FF;padding:0;flex-shrink:0"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5"/></svg></button>` : ''}
                   <span style="font-size:11px;font-weight:600;color:${isReturn?'var(--success)':'var(--brand)'}">${isReturn?'−':''}$${fmtExp(e.amount)}</span>
                   ${!isReturn ? `<span onclick="expTogglePaid(${e.origIdx})" title="${e.paid===false?'Marked UNPAID — held from Zoho. Tap to mark paid.':'Paid — syncs to Zoho. Tap to mark unpaid.'}" style="font-size:8px;font-weight:800;letter-spacing:0.3px;padding:2px 6px;border-radius:999px;cursor:pointer;border:1px solid ${e.paid===false?'rgba(251,191,36,0.5)':'rgba(52,211,153,0.5)'};background:${e.paid===false?'rgba(251,191,36,0.12)':'rgba(52,211,153,0.12)'};color:${e.paid===false?'#FBBF24':'#34D399'}">${e.paid===false?'UNPAID':'PAID'}</span>` : ''}
@@ -18340,7 +18341,7 @@ function printPmFeeReceipt(jobId){
   const method = paid ? (j.pmFeePaidMethod || 'Check') : '';
   const notes = paid ? (j.pmFeePaidNotes || '') : '';
   // Check # isn't a separate field on PM payments — pick it out of the notes ("#1042", "check 1042", "ck 1042").
-  const checkNo = (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '';
+  const checkNo = paySplitCheck(notes).checkNo || (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '';
   const addr = (j.address && j.address !== '—') ? j.address : '';
   const esc = escapeHtml;
   const draft = !paid;
@@ -22436,8 +22437,8 @@ function renderPayrollPM(){
               ${isAdminUser?`<td class="muted">${escapeHtml(r.user.name)}</td>`:''}
               <td class="num">${fmtMoney(moneyValue(r.job.potVal))}</td>
               <td class="num">${fmtMoney(r.fee)}</td>
-              <td><span class="comm-status-pill ${statusCls}">${statusLabel}</span>${r.paidDate?`<div style="font-size:9px;color:var(--muted);margin-top:2px">Paid ${r.paidDate}${r.paidMethod?' · '+escapeHtml(r.paidMethod):''}</div>`:''}</td>
-              <td>${showPayBtn ? `<button class="comm-pay-btn" data-pm-pay="${r.job.id}"><i class="ti ti-cash"></i>Pay</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-pay-btn" data-pm-receipt="${r.job.id}" title="Print PM fee payment receipt" style="margin-right:4px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Receipt</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-unpay-btn" data-pm-unpay="${r.job.id}" title="Revert PM fee to unpaid"><i class="ti ti-arrow-back-up"></i>Undo</button>` : ''}</td>
+              <td><span class="comm-status-pill ${statusCls}">${statusLabel}</span>${r.paidDate?`<div style="font-size:9px;color:var(--muted);margin-top:2px">Paid ${r.paidDate}${r.paidMethod?' · '+escapeHtml(r.paidMethod):''}${paySplitCheck(r.paidNotes).checkNo?' · Check #'+escapeHtml(paySplitCheck(r.paidNotes).checkNo):''}</div>`:''}</td>
+              <td>${showPayBtn ? `<button class="comm-pay-btn" data-pm-pay="${r.job.id}"><i class="ti ti-cash"></i>Pay</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-pay-btn" data-pm-pay="${r.job.id}" title="Add or change the check number, date or method" style="margin-right:4px"><i class="ti ti-pencil"></i>${paySplitCheck(r.paidNotes).checkNo?'Edit':'Check #'}</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-pay-btn" data-pm-receipt="${r.job.id}" title="Print PM fee payment receipt" style="margin-right:4px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Receipt</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-unpay-btn" data-pm-unpay="${r.job.id}" title="Revert PM fee to unpaid"><i class="ti ti-arrow-back-up"></i>Undo</button>` : ''}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -22475,6 +22476,36 @@ function renderPayrollPM(){
 }
 
 // PM Fee Pay modal — reuses the commission modal infrastructure but writes to job.pmFee* fields
+// Check # on a payment. It is kept at the front of the payment notes
+// ("Check #1042 · memo"), which is where receipts already look for it.
+const PAY_CHECK_RE = /^\s*che?c?k\.?\s*#?\s*([A-Za-z0-9-]+)\s*(?:·\s*)?/i;
+function payNotesWithCheck(checkNo, notes){
+  checkNo = String(checkNo||'').trim().replace(/^#/,''); notes = String(notes||'').trim();
+  return checkNo ? ('Check #' + checkNo + (notes ? ' · ' + notes : '')) : notes;
+}
+function paySplitCheck(notes){
+  notes = String(notes||''); const m = notes.match(PAY_CHECK_RE);
+  if(m) return { checkNo: m[1], notes: notes.slice(m[0].length).trim() };
+  const loose = notes.match(/^\s*#(\d{2,})\s*$/);            // older entries typed as just "#1042"
+  return loose ? { checkNo: loose[1], notes: '' } : { checkNo: '', notes };
+}
+// The Check # box only shows when the method is Check.
+function commPaidSyncCheckField(){
+  const w = document.getElementById('commPaidCheckWrap'); if(!w) return;
+  w.style.display = (document.getElementById('commPaidMethod').value === 'Check') ? '' : 'none';
+}
+function commPaidSetFields(o){
+  o = o || {};
+  document.getElementById('commPaidMethod').value = o.method || 'Check';
+  document.getElementById('commPaidCheckNo').value = o.checkNo || '';
+  document.getElementById('commPaidNotes').value = o.notes || '';
+  document.getElementById('commPaidSave').textContent = o.editing ? 'Save Payment' : 'Record Payment';
+  const t = document.getElementById('commPaidTitle'); if(t) t.textContent = o.title || 'Record Payment';
+  commPaidSyncCheckField();
+}
+document.getElementById('commPaidMethod')?.addEventListener('change', commPaidSyncCheckField);
+
+// Record a PM fee payment, or (when it is already paid) fix its date, method or check #.
 function openPmPaidModal(jobId){
   if(!isAdmin()){ toast('Only admins can record PM payments'); return; }
   const j = jobs.find(x => x.id === jobId);
@@ -22490,11 +22521,13 @@ function openPmPaidModal(jobId){
     <div style="margin-top:4px">PM Fee: <strong style="color:var(--brand-light)">${fmtMoney(fee)}</strong></div>
   `;
   document.getElementById('commPaidAmount').value = fee.toFixed(2);
-  document.getElementById('commPaidDate').value = new Date().toISOString().slice(0,10);
-  document.getElementById('commPaidMethod').value = 'Check';
-  document.getElementById('commPaidNotes').value = '';
+  const was = j.pmFeePaid ? paySplitCheck(j.pmFeePaidNotes) : null;
+  document.getElementById('commPaidDate').value = (was && j.pmFeePaidDate) || new Date().toISOString().slice(0,10);
+  commPaidSetFields(was ? { method: j.pmFeePaidMethod || 'Check', checkNo: was.checkNo, notes: was.notes, editing: true, title: 'PM Fee Payment' } : { title: 'Record PM Fee Payment' });
   document.getElementById('commPaidModalBg').style.display = 'flex';
+  if(was) setTimeout(()=>{ try{ document.getElementById('commPaidCheckNo').focus(); }catch(e){} }, 50);
 }
+window.openPmPaidModal = openPmPaidModal;
 
 // ── TAB 3: Subcontractor Payments ──
 // Built from expense lines tagged with a vendor. Each expense row tracks paid/unpaid.
@@ -22743,8 +22776,7 @@ function openSubPaidModal(jobId, expenseIdx){
   `;
   document.getElementById('commPaidAmount').value = amount.toFixed(2);
   document.getElementById('commPaidDate').value = new Date().toISOString().slice(0,10);
-  document.getElementById('commPaidMethod').value = 'Check';
-  document.getElementById('commPaidNotes').value = '';
+  commPaidSetFields();
   document.getElementById('commPaidModalBg').style.display = 'flex';
 }
 
@@ -22765,8 +22797,7 @@ function openCommPaidModal(jobId, userId){
   `;
   document.getElementById('commPaidAmount').value = remaining.toFixed(2);
   document.getElementById('commPaidDate').value = new Date().toISOString().slice(0,10);
-  document.getElementById('commPaidMethod').value = 'Check';
-  document.getElementById('commPaidNotes').value = '';
+  commPaidSetFields();
   document.getElementById('commPaidModalBg').style.display = 'flex';
 }
 
@@ -22839,7 +22870,8 @@ function saveCommPayment(){
   const amount = parseFloat(document.getElementById('commPaidAmount').value);
   const date   = document.getElementById('commPaidDate').value;
   const method = document.getElementById('commPaidMethod').value;
-  const notes  = document.getElementById('commPaidNotes').value.trim();
+  const checkNo = method === 'Check' ? document.getElementById('commPaidCheckNo').value.trim().replace(/^#/,'') : '';
+  const notes  = payNotesWithCheck(checkNo, document.getElementById('commPaidNotes').value);
   if(!isFinite(amount) || amount <= 0){ toast('Enter a valid amount'); return; }
   if(!date){ toast('Enter a payment date'); return; }
   const j = jobs.find(x => x.id === jobId);
@@ -22848,6 +22880,7 @@ function saveCommPayment(){
   // Branch by sentinel type stored in userId field
   if(userId === '__PM__'){
     // PM Fee payment — store on the job's pmFee* fields
+    const wasPaid = !!j.pmFeePaid;
     j.pmFeePaid = true;
     j.pmFeePaidDate = date;
     j.pmFeePaidMethod = method;
@@ -22857,13 +22890,15 @@ function saveCommPayment(){
     syncPmExpense(j);
     if(typeof logActivity === 'function'){
       const pm = (window.TEAM || window.USERS || []).find(u => u.id === j.projectManager);
-      logActivity(j, 'pmfee', 'PM fee paid', `${pm?.name || 'PM'}: ${fmtMoney(amount)} · ${method}`);
+      logActivity(j, 'pmfee', wasPaid ? 'PM fee payment updated' : 'PM fee paid', `${pm?.name || 'PM'}: ${fmtMoney(amount)} · ${method}${checkNo ? ' · Check #' + checkNo : ''}`);
     }
     saveToStorage();
     closeCommPaidModal();
-    toast(`Recorded ${fmtMoney(amount)} PM fee payment`);
-    printPmFeeReceipt(jobId);
+    toast(wasPaid ? 'PM fee payment updated' : `Recorded ${fmtMoney(amount)} PM fee payment`);
+    if(!wasPaid) printPmFeeReceipt(jobId);
     renderPayrollPage();
+    // Opened from a job's expense list: refresh that list too.
+    try{ if(window.openJobId === jobId && typeof renderDetailPanel === 'function') renderDetailPanel(); }catch(e){}
     return;
   }
 
@@ -22878,7 +22913,7 @@ function saveCommPayment(){
     exp.paidNotes = notes;
     if(typeof logActivity === 'function'){
       const vendorName = exp.vendorName || (window.subcontractors||[]).find(s=>s.id===exp.vendor)?.name || 'Vendor';
-      logActivity(j, 'subpay', 'Sub payment', `${vendorName}: ${fmtMoney(amount)} · ${method}`);
+      logActivity(j, 'subpay', 'Sub payment', `${vendorName}: ${fmtMoney(amount)} · ${method}${checkNo ? ' · Check #' + checkNo : ''}`);
     }
     saveToStorage();
     closeCommPaidModal();
@@ -22892,13 +22927,14 @@ function saveCommPayment(){
   j.commissionPayouts.push({
     amount: amount.toFixed(2),
     date, method, notes,
+    ...(checkNo ? { checkNo } : {}),
     paidTo: userId,
     paidAt: new Date().toISOString(),
     paidBy: window.currentMember?.id || '',
   });
   if(typeof logActivity === 'function'){
     const user = (window.TEAM || window.USERS || []).find(u => u.id === userId);
-    logActivity(j, 'commission', 'Commission paid', `${user?.name || 'Salesman'}: ${fmtMoney(amount)} · ${method}`);
+    logActivity(j, 'commission', 'Commission paid', `${user?.name || 'Salesman'}: ${fmtMoney(amount)} · ${method}${checkNo ? ' · Check #' + checkNo : ''}`);
   }
   saveToStorage();
   closeCommPaidModal();
