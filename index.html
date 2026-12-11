@@ -18328,12 +18328,16 @@ function paymentVoucherCss(accent){
     @media print{.v-print-btn,.v-ver{display:none}}
     /* Tri-fold pages: the dashed fold lines land exactly a third and two thirds down a
        letter sheet (3.667in and 7.333in). The first panel is shorter by the 0.4in top
-       page margin; the last one stops just short of the bottom margin so nothing spills
-       onto another sheet. */
+       page margin. */
     @media print{
       .v-thirds .v-panel{height:3.667in;min-height:0}
       .v-thirds .v-panel:first-child{height:3.267in}
-      .v-thirds .v-panel:last-child{height:3.2in}
+      /* The bottom section is only as tall as what is in it, and the check outline is a
+         little shorter than a real check (2.6in), so each copy stays on one sheet even
+         when a browser or printer uses bigger margins than the 0.4in asked for. */
+      .v-thirds .v-panel:last-child{height:auto}
+      .v-thirds .v-panel-check{padding-top:0.12in;align-items:flex-start}
+      .v-thirds .v-check-zone{height:2.6in}
     }
 `;
 }
