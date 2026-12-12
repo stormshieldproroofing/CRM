@@ -66,18 +66,90 @@ function showAuthScreen() {
   };
 }
 
-async function ssSignOut() { await sb.auth.signOut(); location.reload(); }
+async function ssSignOut() { clearDeviceCaches(); await sb.auth.signOut(); location.reload(); }
 window.ssSignOut = ssSignOut;
+
+/* ---------- Saved file links (this device only) ----------
+ * Every photo / document needs a signed link before it can be shown. Links last
+ * 7 days, so they are kept on the device between visits and reused until they
+ * have less than a day left. If the device storage is unavailable this quietly
+ * falls back to signing everything, exactly as before. */
+const LINK_TTL_S = 60*60*24*7;
+const LINK_MIN_LEFT_MS = 24*60*60*1000;
+const LINK_DB = 'stormshield-crm-cache', LINK_STORE = 'kv', LINK_KEY = 'signedLinks';
+let __linkCacheMem = null;
+function __linkDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('no indexedDB'));
+    const req = indexedDB.open(LINK_DB, 1);
+    req.onupgradeneeded = () => { try { req.result.createObjectStore(LINK_STORE); } catch (e) {} };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('blocked'));
+  });
+}
+async function loadLinkCache() {
+  if (__linkCacheMem) return __linkCacheMem;
+  let map = {};
+  try {
+    const db = await __linkDb();
+    const got = await new Promise((resolve, reject) => {
+      const r = db.transaction(LINK_STORE, 'readonly').objectStore(LINK_STORE).get(LINK_KEY);
+      r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
+    });
+    db.close();
+    if (got && typeof got === 'object') map = got;
+  } catch (e) { map = {}; }
+  __linkCacheMem = map;
+  return map;
+}
+function saveLinkCache(map) {
+  const now = Date.now();
+  Object.keys(map).forEach(k => { if (!map[k] || map[k][1] <= now) delete map[k]; });   // drop expired links
+  __linkDb().then(db => {
+    try { db.transaction(LINK_STORE, 'readwrite').objectStore(LINK_STORE).put(map, LINK_KEY).oncomplete = () => db.close(); }
+    catch (e) { try { db.close(); } catch (_) {} }
+  }).catch(() => {});
+}
+// Signing out (or landing on the sign-in screen) wipes what this device saved.
+function clearDeviceCaches() {
+  __linkCacheMem = null;
+  try { localStorage.removeItem('stormshield_gs_jobs_v1'); } catch (e) {}
+  try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(LINK_DB); } catch (e) {}
+}
+window.clearDeviceCaches = clearDeviceCaches;
 
 /* ---------- LOAD: Supabase -> in-memory arrays ----------- */
 
 async function loadAllFromSupabase() {
-  // current auth user (for resolving "who am I")
-  const { data:{ user } } = await sb.auth.getUser();
-  const myAuthId = user?.id || null;
+  // Stages considered "closed" (completed / lost). These are NOT loaded on boot —
+  // they're fetched on demand (when the user toggles "Show Completed/Lost" or searches),
+  // so initial load stays fast no matter how many completed jobs accumulate.
+  // Stages deferred off boot (loaded on demand): Job Completed, Lost Lead, Closed-Denied.
+  // Plain "Denied" loads on boot so it stays visible.
+  const CLOSED_STAGE_IDS = ['completed','lost-lead','lost_lead','closed-denied'];
+  window.CLOSED_STAGE_IDS = CLOSED_STAGE_IDS;
+
+  // Ask for team, pipelines, stages and jobs all at once instead of one after
+  // another — on a phone each separate round trip is a visible wait.
+  const jobsLoadStartedAt = Date.now();
+  const [teamRes, pipesRes, stagesRes, jobsRes] = await Promise.all([
+    sb.from('team_members').select('*').order('created_at'),
+    sb.from('pipelines').select('*').order('position'),
+    sb.from('stages').select('*').order('position'),
+    sb.from('jobs')
+      .select('*')
+      .not('stage_id', 'in', `(${CLOSED_STAGE_IDS.join(',')})`)
+      .order('created_at', { ascending:false }),
+  ]);
+
+  // current auth user (for resolving "who am I"). The saved session is read from
+  // the device, so this does not wait on the network.
+  const { data:{ session } } = await sb.auth.getSession();
+  const myAuthId = session?.user?.id || null;
 
   // team
-  const { data: team, error: teamErr } = await sb.from('team_members').select('*').order('created_at');
+  const { data: team, error: teamErr } = teamRes;
   if (teamErr) { console.error('[Supabase] team_members load failed:', teamErr); }
   else {
     // Mutate in place so let-scoped TEAM binding in index.html stays in sync
@@ -108,8 +180,8 @@ async function loadAllFromSupabase() {
   }
 
   // pipelines + stages
-  const { data: pipes, error: pipeErr } = await sb.from('pipelines').select('*').order('position');
-  const { data: stages, error: stageErr } = await sb.from('stages').select('*').order('position');
+  const { data: pipes, error: pipeErr } = pipesRes;
+  const { data: stages, error: stageErr } = stagesRes;
   if (pipeErr || stageErr) console.error('[Supabase] pipelines/stages load failed:', pipeErr || stageErr);
   else if (pipes && pipes.length) {
     const newPipelines = pipes.map(p => ({
@@ -131,14 +203,6 @@ async function loadAllFromSupabase() {
     __stageFp.clear(); (stages || []).forEach(r => __stageFp.set(r.id, __stageRowFp(r)));
   }
 
-  // Stages considered "closed" (completed / lost). These are NOT loaded on boot —
-  // they're fetched on demand (when the user toggles "Show Completed/Lost" or searches),
-  // so initial load stays fast no matter how many completed jobs accumulate.
-  // Stages deferred off boot (loaded on demand): Job Completed, Lost Lead, Closed-Denied.
-  // Plain "Denied" loads on boot so it stays visible.
-  const CLOSED_STAGE_IDS = ['completed','lost-lead','lost_lead','closed-denied'];
-  window.CLOSED_STAGE_IDS = CLOSED_STAGE_IDS;
-
   // Load jobs + their children for a given set of job rows. Shared by the
   // active-on-boot load and the on-demand closed-jobs load.
   async function buildJobsFromRows(jobRows){
@@ -148,7 +212,7 @@ async function loadAllFromSupabase() {
     const [{ data: deps }, { data: exps }, { data: files }, { data: chk }] = await Promise.all([
       sb.from('deposits').select('*').in('job_id', ids),
       sb.from('expenses').select('*').in('job_id', ids),
-      sb.from('job_files').select('*').in('job_id', ids),
+      selectAllPaged(() => sb.from('job_files').select('*').in('job_id', ids).order('id')),
       sb.from('stage_checklist_done').select('*').in('job_id', ids),
     ]);
     // Signed URLs for these files (and photo thumbnails). Photos stored in
@@ -157,11 +221,34 @@ async function loadAllFromSupabase() {
     const allPaths = (files || []).filter(f => !isR2(f)).flatMap(f => [f.storage_path, f.thumb_path]).filter(Boolean);
     const r2Paths = (files || []).filter(isR2).flatMap(f => [f.storage_path, f.thumb_path]).filter(Boolean);
     const urlMap = {};
-    if(allPaths.length){
+    // Links signed on an earlier load are good for 7 days, so reuse them and only
+    // sign files this device has not seen yet. Signing every file on every load
+    // was the slowest step of opening the CRM.
+    const linkCache = await loadLinkCache();
+    const now = Date.now();
+    const needPaths = [];
+    allPaths.forEach(p => {
+      const hit = linkCache[p];
+      if (hit && hit[1] - now > LINK_MIN_LEFT_MS) urlMap[p] = hit[0];
+      else needPaths.push(p);
+    });
+    if(needPaths.length){
       try {
-        const { data: signed } = await sb.storage.from('job-files').createSignedUrls(allPaths, 60*60*24*7);
-        (signed || []).forEach(s => { if(s && s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
+        // Supabase rejects a signing request with more than 1000 paths (the whole
+        // batch fails and every file loses its link), so sign in smaller batches.
+        const SIGN_BATCH = 500;
+        const batches = [];
+        for(let i = 0; i < needPaths.length; i += SIGN_BATCH) batches.push(needPaths.slice(i, i + SIGN_BATCH));
+        const expires = now + LINK_TTL_S * 1000;
+        await Promise.all(batches.map(async batch => {
+          try {
+            const { data: signed, error } = await sb.storage.from('job-files').createSignedUrls(batch, LINK_TTL_S);
+            if(error) console.warn('signed url batch failed', error.message || error);
+            (signed || []).forEach(s => { if(s && s.path && s.signedUrl){ urlMap[s.path] = s.signedUrl; linkCache[s.path] = [s.signedUrl, expires]; } });
+          } catch(e){ console.warn('signed url batch failed', e); }
+        }));
       } catch(e){ console.warn('signed url batch failed', e); }
+      saveLinkCache(linkCache);
     }
     if(r2Paths.length && window.crmPhotos){
       try { Object.assign(urlMap, await window.crmPhotos.signR2(r2Paths)); }
@@ -210,6 +297,7 @@ async function loadAllFromSupabase() {
         buildDate: r.build_date || null,
         buildConfirmed: !!(r.contract && typeof r.contract === 'object' && r.contract.__buildConfirmed),
         zohoCalEventId: (r.contract && typeof r.contract === 'object' && r.contract.__zohoCalEventId) ? r.contract.__zohoCalEventId : undefined,
+        lost: (r.contract && r.contract.__lost && typeof r.contract.__lost === 'object') ? r.contract.__lost : undefined,   // why a lost lead was lost (crm-lost.js)
         cpNetClaim:     (r.contract && r.contract.__cpNetClaim     != null) ? r.contract.__cpNetClaim     : undefined,
         cpDeductible:   (r.contract && r.contract.__cpDeductible   != null) ? r.contract.__cpDeductible   : undefined,
         cpDepreciation: (r.contract && r.contract.__cpDepreciation != null) ? r.contract.__cpDepreciation : undefined,
@@ -270,14 +358,19 @@ async function loadAllFromSupabase() {
   window.__buildJobsFromRows = buildJobsFromRows;
 
   // BOOT LOAD: active jobs only (exclude closed stages).
-  const { data: jobRows, error: jobErr } = await sb.from('jobs')
-    .select('*')
-    .not('stage_id', 'in', `(${CLOSED_STAGE_IDS.join(',')})`)
-    .order('created_at', { ascending:false });
+  const { data: jobRows, error: jobErr } = jobsRes;
 
   if (jobErr) { console.error('[Supabase] jobs load failed:', jobErr); }
   else {
     const newJobs = await buildJobsFromRows(jobRows);
+    // Jobs added on this device while the reload was in flight: still waiting
+    // to save (temporary id), or saved after this snapshot was taken. Without
+    // this they vanished from the board until the page was reloaded.
+    const serverJobIds = new Set(newJobs.map(j => j.id));
+    const keepLocalJobs = (__loadedJobIds && Array.isArray(window.jobs)) ? window.jobs.filter(j => j && (
+      isTempJobId(j.id) ||
+      (!serverJobIds.has(j.id) && (__justInsertedAt.get(j.id) || 0) >= jobsLoadStartedAt)
+    )) : [];
     if (Array.isArray(window.jobs)) {
       window.jobs.length = 0;
       newJobs.forEach(j => window.jobs.push(j));
@@ -289,10 +382,15 @@ async function loadAllFromSupabase() {
     // that snapshot and then removed — never rows it has not seen.
     const _dupRemoved = stampJobBaselines(window.jobs);
     __loadedJobIds = new Set((window.jobs || []).map(j => j.id).filter(isPersistedJobId));
+    keepLocalJobs.forEach(j => { window.jobs.push(j); if (isPersistedJobId(j.id)) __loadedJobIds.add(j.id); });
     if(_dupRemoved > 0){
       console.log('[Supabase] removed', _dupRemoved, 'true duplicate expense line(s) by id');
       setTimeout(()=>{ if(window.saveToStorage) window.saveToStorage(); }, 1500);
     }
+    // Jobs are in: let the page refresh anything that was waiting on them
+    // (the search screen, a job tapped before the load finished).
+    window.__jobsLoaded = true;
+    try { if (typeof window.onJobsLoaded === 'function') window.onJobsLoaded(); } catch (e) { console.warn('onJobsLoaded failed', e); }
   }
 }
 
@@ -400,6 +498,10 @@ if (typeof document !== 'undefined') {
 // only when the user has since removed them from memory. Null until the
 // first successful load so a save during boot cannot wipe the database.
 let __loadedJobIds = null;
+// Jobs this browser inserted, and when. A reload that began before the insert
+// finished does not contain them yet and must not wipe them off the screen.
+const __justInsertedAt = new Map();
+const isTempJobId = id => typeof id === 'string' && /^j\d{12,}$/.test(id);
 let __loadedPipelineIds = null;
 let __loadedStageIds = null;
 // What each pipeline / stage row looked like when this session last loaded or
@@ -479,6 +581,21 @@ async function selectAllIds(table) {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await sb.from(table).select('id').range(from, from + PAGE - 1);
     if (error) return { data: null, error };
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return { data: out, error: null };
+}
+
+// Run a query page by page. Supabase returns at most 1000 rows per request, so a
+// plain select silently drops anything past that. `makeQuery` must build a fresh,
+// consistently ordered query each call.
+async function selectAllPaged(makeQuery) {
+  const out = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await makeQuery().range(from, from + PAGE - 1);
+    if (error) return { data: out.length ? out : null, error };
     out.push(...(data || []));
     if (!data || data.length < PAGE) break;
   }
@@ -662,6 +779,7 @@ async function pushAllToSupabase() {
     // Build base rows without id, then categorize
     const newJobs = [];        // no real UUID yet — needs insert without id
     const newJobIndices = [];  // their index in window.jobs for writeback
+    const newJobRefs = [];     // the job objects themselves (indexes shift if a reload lands mid-save)
     const existingJobs = [];   // has UUID — safe to upsert with id
     // Jobs this session loaded and the user has removed. Applied after the
     // upsert so a failed upsert cannot delete them first. Jobs this session
@@ -754,6 +872,7 @@ async function pushAllToSupabase() {
           base.__cpDepreciation= (j.cpDepreciation != null) ? j.cpDepreciation : null;
           base.__cpSupplement  = (j.cpSupplement != null) ? j.cpSupplement : null;
           base.__supplementStatus = j.supplementStatus || null;
+          base.__lost = (j.lost && typeof j.lost === 'object') ? j.lost : null;   // why a lost lead was lost, and when to try again (crm-lost.js)
           base.__payMeta = (j.payMeta && typeof j.payMeta === 'object' && Object.keys(j.payMeta).length) ? j.payMeta : null;   // how each payment was paid
           base.__appraisal = (j.appraisalResult && typeof j.appraisalResult === 'object') ? j.appraisalResult : null;   // last appraisal alert sent (approved / denied)
           base.__rejectedPays = (Array.isArray(j.rejectedPays) && j.rejectedPays.length) ? j.rejectedPays : null;   // payments that came back rejected
@@ -793,6 +912,7 @@ async function pushAllToSupabase() {
       } else {
         newJobs.push(base);
         newJobIndices.push(i);
+        newJobRefs.push(j);
       }
     });
 
@@ -800,10 +920,21 @@ async function pushAllToSupabase() {
     if (newJobs.length) {
       const { data, error } = await sb.from('jobs').insert(newJobs).select();
       if (error) throw error;
+      // A new job is created with a temporary id and gets its real id here.
+      // Anything already on screen (board card, "Open the job" button) still
+      // points at the temporary id, so tell the app to swap it and redraw.
+      const idChanges = [];
       data.forEach((row, k) => {
-        const localIdx = newJobIndices[k];
-        if (window.jobs[localIdx]) window.jobs[localIdx].id = row.id;
+        const job = newJobRefs[k];
+        if (!job || !row) return;
+        const from = job.id;
+        job.id = row.id;
+        __justInsertedAt.set(row.id, Date.now());
+        if (from !== row.id) idChanges.push({ from, to: row.id });
       });
+      if (idChanges.length && typeof window.onJobIdsAssigned === 'function') {
+        try { window.onJobIdsAssigned(idChanges); } catch (e) { console.warn('[Supabase] onJobIdsAssigned failed', e); }
+      }
     }
     // Upsert existing ones (id column present and valid)
     if (existingJobs.length) {
@@ -1193,7 +1324,7 @@ function installOverrides() {
 /* ---------- BOOT ----------------------------------------- */
 async function bootSupabase() {
   const { data:{ session } } = await sb.auth.getSession();
-  if (!session) { showAuthScreen(); return false; }
+  if (!session) { clearDeviceCaches(); showAuthScreen(); return false; }
   console.log('[Supabase] signed in as', session.user.email);
   installOverrides();
   await loadAllFromSupabase();

@@ -644,9 +644,9 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
   if(new URLSearchParams(location.search).get('ui')==='old') return;
   document.documentElement.classList.add('ui-new');
   document.write('<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">'
-    +'<link rel="stylesheet" href="redesign.css?v=48">'
+    +'<link rel="stylesheet" href="redesign.css?v=49">'
     +'<script src="redesign.js?v=10"><\/script>'
-    +'<script src="redesign-job.js?v=30"><\/script>');
+    +'<script src="redesign-job.js?v=33"><\/script>');
 }catch(e){}})();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -659,16 +659,17 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <script src="crm-profit.js"></script>
 <script src="crm-rep.js"></script>
 <script src="crm-weekcal.js"></script>
-<script src="supabase-crm.js?v=11"></script>
-<script src="crm-photos.js?v=1"></script>
-<script src="crm-scancam.js?v=3"></script>
-<script src="crm-packet.js?v=18"></script>
-<script src="crm-contract.js?v=2"></script>
-<script src="crm-notes.js?v=33"></script>
+<script src="supabase-crm.js?v=15"></script>
+<script src="crm-photos.js?v=3"></script>
+<script src="crm-scancam.js?v=5"></script>
+<script src="crm-packet.js?v=21"></script>
+<script src="crm-contract.js?v=6"></script>
+<script src="crm-notes.js?v=36"></script>
 <script src="crm-notifications.js?v=9"></script>
-<script src="crm-certs.js?v=1"></script>
+<script src="crm-certs.js?v=2"></script>
 <script src="crm-review.js?v=1"></script>
 <script src="crm-followups.js?v=1"></script>
+<script src="crm-lost.js?v=1"></script>
 
 <div style="position:relative;overflow:hidden">
 
@@ -729,6 +730,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
   </div>
   <button class="pill-btn" id="editBoardBtn"><i class="ti ti-layout-columns" aria-hidden="true"></i>Edit Boards</button>
   <button class="pill-btn" id="toggleClosedBtn" onclick="toggleShowClosed()"><i class="ti ti-archive" aria-hidden="true"></i><span id="toggleClosedLabel">Show Completed/Lost</span></button>
+  <button class="pill-btn" id="lostLeadsBtn" onclick="window.crmLost&&crmLost.openList()"><i class="ti ti-user-off" aria-hidden="true"></i><span>Lost leads</span></button>
   <div class="filter-wrap">
     <button class="pill-btn" id="pipelineBtn"><i class="ti ti-adjustments-horizontal" aria-hidden="true"></i><span id="pipelineBtnLabel">Edit Pipeline</span></button>
     <div class="filter-drop" id="pipelineDrop" style="display:none;width:240px;left:auto;right:0"></div>
@@ -1007,7 +1009,7 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
 <div id="commPaidModalBg" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:300;align-items:center;justify-content:center;padding:20px">
   <div style="background:#141927;border:1px solid var(--border);border-radius:10px;width:440px;max-width:100%;padding:20px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-      <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;color:#fff">Record Commission Payment</div>
+      <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;color:#fff" id="commPaidTitle">Record Commission Payment</div>
       <button id="commPaidClose" class="icon-btn"><i class="ti ti-x"></i></button>
     </div>
     <div id="commPaidJobInfo" style="font-size:11px;color:var(--muted);margin-bottom:14px;line-height:1.5;padding:10px;background:#1A1F2E;border-radius:6px"></div>
@@ -1024,7 +1026,8 @@ button.cc-copy:hover{opacity:1;color:var(--brand-light);background:rgba(77,157,2
           <option value="Other">Other</option>
         </select></div>
       </div>
-      <div><label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;display:block;margin-bottom:3px">Reference / Notes</label><input id="commPaidNotes" placeholder="Check #, memo, etc." style="width:100%;background:#1E253A;border:1px solid var(--border);border-radius:6px;padding:7px 9px;font-size:12px;color:var(--brand);outline:none"></div>
+      <div id="commPaidCheckWrap"><label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;display:block;margin-bottom:3px">Check #</label><input id="commPaidCheckNo" type="text" inputmode="numeric" autocomplete="off" data-no-calc="true" placeholder="e.g. 1042" style="width:100%;background:#1E253A;border:1px solid var(--border);border-radius:6px;padding:7px 9px;font-size:12px;color:var(--brand);outline:none"></div>
+      <div><label style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;display:block;margin-bottom:3px">Reference / Notes</label><input id="commPaidNotes" placeholder="Memo (optional)" style="width:100%;background:#1E253A;border:1px solid var(--border);border-radius:6px;padding:7px 9px;font-size:12px;color:var(--brand);outline:none"></div>
     </div>
     <div style="display:flex;gap:8px;margin-top:18px">
       <div style="flex:1"></div>
@@ -2713,7 +2716,9 @@ function followUpStatus(j){
   if(!col || col.closed) return null;
   const th = CONTACT_THRESHOLDS[col.id] || CONTACT_THRESHOLDS._default;
   const items = [];
-  ['client','insurance'].forEach(party => {
+  // A lost lead isn't chased on the usual clock — only its try-again date brings it back.
+  const lost = !!(window.crmLost && crmLost.isLostStage(col));
+  if(!lost) ['client','insurance'].forEach(party => {
     const limit = th[party];
     if(limit == null) return;
     const last = lastContact(j, party);
@@ -4035,6 +4040,7 @@ function cardRep(){
 window.cardRep = cardRep;
 
 function textLeadWithCard(jobId){
+  jobId = (window.resolveJobId ? window.resolveJobId(jobId) : jobId);
   const j = (window.jobs || []).find(x => x.id === jobId);
   if(!j){ toast('Job not found'); return; }
   const phoneRaw = (j.phone && j.phone !== '—') ? j.phone : '';
@@ -4610,6 +4616,7 @@ function jobMatchesSearch(j, q){
 // "safepoint appraisal" = SafePoint jobs in Appraisal.
 function jobSearchText(j){
   let stage='', pipe='', rep='';
+  if(j._cached) return [j.name,j.address,j.phone,j.email,j.claimNum,j.policyNum,j.carrier,j.source,j._st,j._pl,j._rep].filter(Boolean).join(' ').toLowerCase();
   try{ const c=columnsForPipeline(j.pipeline||'insurance').find(c=>c.id===j.col); stage=c?c.name:''; }catch(e){}
   try{ const p=(pipelines||[]).find(p=>p.id===(j.pipeline||'insurance')); pipe=p?p.name:''; }catch(e){}
   try{ const u=(USERS||[]).find(u=>u.id===j.user); rep=u?u.name:''; }catch(e){}
@@ -7047,7 +7054,8 @@ function canMoveToStage(j,targetColId){
   const isOffTrack = target?.closed === true
     || FORK_STAGE_IDS.has(targetColId)
     || targetName.includes('off-track') || targetName.includes('off track')
-    || targetName.includes('closed') || targetName.includes('denied');
+    || targetName.includes('closed') || targetName.includes('denied')
+    || !!(window.crmLost && crmLost.isLostStage(target));   // a lost lead doesn't need the stage's checklist finished
   if(isOffTrack) return true;
   // Backward moves (to an earlier stage) are always allowed — the checklist gate
   // only blocks forward progress, so you can pull a job back without completing it.
@@ -7189,7 +7197,7 @@ function renderBoard(){
       const tc=cb.closest('.col').dataset.col;
       const cdef=columns.find(c=>c.id===tc);
       if(cdef&&cdef.locked){toast('This stage is locked');return}
-      if(draggingId){const j=jobs.find(x=>x.id===draggingId);if(j){if(j.col!==tc&&!canMoveToStage(j,tc)){draggingId=null;return}if(j.col!==tc&&!canEnterContractStage(j,cdef)){draggingId=null;return}const fromStage=columnsForPipeline(j.pipeline).find(c=>c.id===j.col)?.name||j.col;j.col=tc;logActivity(j,'stage','Stage changed',`${fromStage} → ${cdef.name}`);saveToStorage();toast(`Moved to ${cdef.name}`);renderBoard()}draggingId=null}
+      if(draggingId){const j=jobs.find(x=>x.id===draggingId);if(j){if(j.col!==tc&&window.crmLost&&crmLost.isLostStage(cdef)){draggingId=null;crmLost.open(j.id,tc);return}if(j.col!==tc&&!canMoveToStage(j,tc)){draggingId=null;return}if(j.col!==tc&&!canEnterContractStage(j,cdef)){draggingId=null;return}const fromStage=columnsForPipeline(j.pipeline).find(c=>c.id===j.col)?.name||j.col;j.col=tc;logActivity(j,'stage','Stage changed',`${fromStage} → ${cdef.name}`);saveToStorage();toast(`Moved to ${cdef.name}`);renderBoard()}draggingId=null}
     });
   });
   document.querySelectorAll('.job-card').forEach(c=>{
@@ -7282,26 +7290,42 @@ function renderCard(j){
 // ---- Mobile: move a job between stages without drag-and-drop ----
 // HTML5 drag events don't fire on touch devices, so cards get a tap-to-move
 // button (shown via CSS on coarse pointers / small screens) that opens this picker.
-// Gate: block entry into "Contract Signed" without a contract price, so the
-// Discord alert and Zoho invoice never fire with $0. Returns true if allowed.
-function canEnterContractStage(j, cdef){
+// A signed contract on file: signed in the CRM or a paper copy scanned / uploaded on the
+// Contract tab, or one in the older contract uploads.
+function jobHasContract(j){
+  return !!(j && ((Array.isArray(j.signedContractFiles) && j.signedContractFiles.length) || (Array.isArray(j.contracts) && j.contracts.length)));
+}
+window.jobHasContract = jobHasContract;
+// Gate: a job can only enter "Contract Signed" with a contract price entered AND the
+// signed contract on file — so the stage means what it says, and the Cliq alert and
+// Zoho invoice never fire with $0. Returns true if allowed.
+// stay: don't jump to the job (the caller has its own form open).
+function canEnterContractStage(j, cdef, stay){
   if(!cdef || !/contract signed/i.test(cdef.name || '')) return true;
-  const amt = moneyNum(j.potVal);
-  if(amt > 0) return true;
-  toast('Enter the Contract Price in the Contract Summary before marking this signed');
-  // Jump the user straight to the job so they can fill it in.
+  const needPrice = !(moneyNum(j.potVal) > 0), needFile = !jobHasContract(j);
+  if(!needPrice && !needFile) return true;
+  toast(needPrice && needFile ? 'Before Contract Signed: enter the contract price and upload the signed contract'
+    : needPrice ? 'Before Contract Signed: enter the contract price (Overview \u2192 Contract price)'
+    : 'Before Contract Signed: upload the signed contract (Contract tab)');
+  if(stay || !j.id) return false;
+  // Jump the user straight to where the missing piece goes.
   if(typeof openDetail === 'function' && openJobId !== j.id) openDetail(j.id);
+  if(needFile && openJobId === j.id && typeof renderDetailPanel === 'function'){
+    try{ activeTab = 'contract'; renderDetailPanel(); }catch(e){}
+  }
   return false;
 }
 window.canEnterContractStage = canEnterContractStage;
 
-function moveJobToStage(jobId, targetColId){
+function moveJobToStage(jobId, targetColId, opts){
   const j=jobs.find(x=>x.id===jobId); if(!j) return;
   const jobCols=columnsForPipeline(pipelineForJob(j)?.id);
   const cdef=jobCols.find(c=>c.id===targetColId);
   if(!cdef) return;
   if(cdef.locked){toast('This stage is locked');return}
   if(j.col===targetColId) return;
+  // Lost Lead asks why first (crm-lost.js), then comes back here with lostConfirmed.
+  if(!(opts&&opts.lostConfirmed) && window.crmLost && crmLost.isLostStage(cdef)){ crmLost.open(j.id,targetColId); return; }
   if(!canMoveToStage(j,targetColId)) return;
   if(!canEnterContractStage(j,cdef)) return;
   const fromStage=jobCols.find(c=>c.id===j.col)?.name||j.col;
@@ -7343,7 +7367,30 @@ function openMoveMenu(jobId){
   ov.classList.add('open');
 }
 
+// A new job starts with a temporary id and gets its real id about a second
+// later, once it has saved. Buttons drawn in between still carry the old id.
+window.__jobIdAlias = window.__jobIdAlias || {};
+function resolveJobId(id){ return (window.__jobIdAlias && window.__jobIdAlias[id]) || id; }
+window.resolveJobId = resolveJobId;
+window.onJobIdsAssigned = function(changes){
+  let detailMoved = false, leadMoved = false;
+  (changes||[]).forEach(c => {
+    window.__jobIdAlias[c.from] = c.to;
+    if(openJobId === c.from){ openJobId = c.to; window.openJobId = c.to; detailMoved = true; }
+    if(typeof editingJobId !== 'undefined' && editingJobId === c.from) editingJobId = c.to;
+    if(typeof QL !== 'undefined' && QL.savedId === c.from){ QL.savedId = c.to; leadMoved = true; }
+  });
+  try{ renderBoard(); }catch(e){ console.warn(e); }
+  try{ if($('jobsPage') && $('jobsPage').style.display!=='none' && typeof renderJobsPage==='function') renderJobsPage(); }catch(e){ console.warn(e); }
+  try{ if(leadMoved && document.getElementById('qlOverlay')?.classList.contains('open')) qlRender(); }catch(e){ console.warn(e); }
+  try{
+    const ae = document.activeElement;
+    const typing = ae && (ae.tagName==='INPUT' || ae.tagName==='TEXTAREA' || ae.tagName==='SELECT' || ae.isContentEditable);
+    if(detailMoved && !typing && $('detailOverlay')?.classList.contains('open')) renderDetailPanel();
+  }catch(e){ console.warn(e); }
+};
 function openDetail(id){
+  id = resolveJobId(id);
   openJobId=id;window.openJobId=id;activeTab='overview';checklistCollapsed=true;
   renderDetailPanel();
   $('detailOverlay').classList.add('open');
@@ -7981,6 +8028,9 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
               <div style="margin-top:8px">
                 <button id="expAddToggle" style="width:100%;padding:9px;border-radius:7px;border:1px dashed var(--border);background:none;color:var(--brand-light);font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;font-family:'Barlow',sans-serif;transition:border-color 0.12s,background 0.12s" onmouseover="this.style.borderColor='var(--brand-light)';this.style.background='rgba(77,157,224,0.06)'" onmouseout="this.style.borderColor='var(--border)';this.style.background='none'">
                   <i class="ti ti-plus" style="font-size:13px" aria-hidden="true"></i>Add Expense
+                </button>
+                <button id="expAllRcptBtn" type="button" onclick="expDownloadAllReceipts(this)" style="display:none;width:100%;margin-top:6px;padding:9px;border-radius:7px;border:1px solid var(--border);background:none;color:var(--brand-light);font-size:12px;font-weight:600;cursor:pointer;font-family:'Barlow',sans-serif">
+                  <i class="ti ti-download" style="margin-right:6px" aria-hidden="true"></i><span>Download all receipts</span>
                 </button>
                 <button id="abcImportBtn" style="width:100%;margin-top:6px;padding:9px;border-radius:7px;border:1px solid rgba(249,115,22,0.3);background:rgba(249,115,22,0.08);color:#F97316;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;font-family:'Barlow',sans-serif" onclick="document.getElementById('abcInvoiceFile').click()">
                   <i class="ti ti-file-upload" style="font-size:13px" aria-hidden="true"></i>Upload Invoice (PDF)
@@ -8771,6 +8821,14 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       const netTotal=totalCosts-totalReturns;
       const expCount=exps.length;
 
+      // "Download all receipts" shows once at least one expense has a receipt attached
+      const arb=$('expAllRcptBtn');
+      if(arb){
+        const n=expReceiptRecs(j2).length;
+        arb.style.display=n?'block':'none'; arb._file=null;
+        const lab=arb.querySelector('span'); if(lab) lab.textContent=`Download all receipts (${n})`;
+      }
+
       // Summary line in accordion header
       const esl=$('expSummaryLine');
       if(esl) esl.textContent=expCount?expCount+' item'+(expCount>1?'s':'')+' · Net: $'+fmtExp(netTotal):'No expenses yet';
@@ -8857,8 +8915,8 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
               <div id="exp-view-${e.origIdx}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;gap:6px">
                 <span onclick="expEditOpen(${e.origIdx})" style="font-size:11px;color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer" title="Click to edit · ${e.desc||cat}">${e.desc||cat}${e.teamMemberName && !(e.desc||'').includes(e.teamMemberName) ? `<span style="opacity:.75"> · ${escapeHtml(e.teamMemberName)}</span>` : ''}</span>
                 <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
-                  ${(e._src==='pm' && e.paid) ? `<button onclick="printPmFeeReceipt(openJobId)" title="Print PM fee payment receipt" aria-label="Print PM fee payment receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(232,121,249,0.35);background:rgba(232,121,249,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#E879F9;padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>` : ''}
-                  ${e.invoiceFile ? `<button onclick="openExpenseInvoice(${e.origIdx})" title="Preview receipt / invoice: ${escapeHtml(e.invoiceFile.name||'receipt')}" aria-label="Preview attached receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(77,157,224,0.3);background:rgba(77,157,224,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--brand-light);padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5"/></svg></button>` : ''}
+                  ${(e._src==='pm' && e.paid && isAdmin()) ? `<button onclick="openPmPaidModal(openJobId)" title="Add or change check #" aria-label="Add or change check number" style="width:22px;height:22px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;font-size:11px;line-height:1">#</button>` : ''}${(e._src==='pm' && e.paid) ? `<button onclick="printPmFeeReceipt(openJobId)" title="Print PM fee payment receipt" aria-label="Print PM fee payment receipt" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(232,121,249,0.35);background:rgba(232,121,249,0.08);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#E879F9;padding:0"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>` : ''}
+                  ${e.invoiceFile ? `<button onclick="openExpenseInvoice(${e.origIdx})" title="Preview receipt / invoice: ${escapeHtml(e.invoiceFile.name||'receipt')}" aria-label="View attached receipt" style="width:30px;height:26px;border-radius:6px;border:1px solid rgba(77,157,224,0.55);background:rgba(77,157,224,0.2);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#8CC8FF;padding:0;flex-shrink:0"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5"/></svg></button>` : ''}
                   <span style="font-size:11px;font-weight:600;color:${isReturn?'var(--success)':'var(--brand)'}">${isReturn?'−':''}$${fmtExp(e.amount)}</span>
                   ${!isReturn ? `<span onclick="expTogglePaid(${e.origIdx})" title="${e.paid===false?'Marked UNPAID — held from Zoho. Tap to mark paid.':'Paid — syncs to Zoho. Tap to mark unpaid.'}" style="font-size:8px;font-weight:800;letter-spacing:0.3px;padding:2px 6px;border-radius:999px;cursor:pointer;border:1px solid ${e.paid===false?'rgba(251,191,36,0.5)':'rgba(52,211,153,0.5)'};background:${e.paid===false?'rgba(251,191,36,0.12)':'rgba(52,211,153,0.12)'};color:${e.paid===false?'#FBBF24':'#34D399'}">${e.paid===false?'UNPAID':'PAID'}</span>` : ''}
                   <button onclick="expDelete(${e.origIdx})" title="Remove" style="width:22px;height:22px;border-radius:4px;border:1px solid rgba(248,113,113,0.25);background:rgba(248,113,113,0.06);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--danger);padding:0;transition:background 0.1s" onmouseover="this.style.background='rgba(248,113,113,0.18)'" onmouseout="this.style.background='rgba(248,113,113,0.06)'">${svgTrashE}</button>
@@ -8919,6 +8977,86 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
           || list.find(f=>f && link.path && f.path===link.path)
           || list.find(f=>f && link.name && f.name===link.name) || null;
     }
+    // Every receipt / invoice attached to this job's expenses, in expense order, no repeats.
+    function expReceiptRecs(j){
+      const out=[], seen=new Set();
+      (j&&j.expenses||[]).forEach(e=>{
+        if(!e || !e.invoiceFile) return;
+        const rec=expFindReceiptRec(j, e.invoiceFile); if(!rec) return;
+        const key=rec.id||rec.path||rec.name; if(seen.has(key)) return;
+        seen.add(key); out.push(rec);
+      });
+      return out;
+    }
+    async function expReceiptBytes(rec){
+      let url=rec.url;
+      if(!url && rec.path){
+        if(rec.storage==='r2' && window.crmPhotos){ url=(await window.crmPhotos.signR2([rec.path]))[rec.path]; }
+        else { const { data }=await window.sb.storage.from('job-files').createSignedUrl(rec.path, 600); url=data&&data.signedUrl; }
+      }
+      if(!url) throw new Error('no link');
+      const r=await fetch(url); if(!r.ok) throw new Error('HTTP '+r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    }
+    // One PDF with every receipt on the job, ready to print. PDFs keep their pages;
+    // photos get a letter page each.
+    window.expDownloadAllReceipts=async function(btn){
+      const lab=btn&&btn.querySelector('span'), say=t=>{ if(lab) lab.textContent=t; };
+      // iPhone: sharing needs its own tap after the PDF is built
+      if(btn && btn._file){
+        try{ await navigator.share({ files:[btn._file], title:btn._file.name.replace(/\.pdf$/,'') }); }catch(e){}
+        return;
+      }
+      if(btn && btn._busy) return;
+      const j=curJob(); if(!j) return;
+      const recs=expReceiptRecs(j);
+      if(!recs.length){ toast('No receipts attached to these expenses'); return; }
+      if(!window.PDFLib){ toast('Still loading — try again in a moment'); return; }
+      if(btn) btn._busy=true;
+      const restore=`Download all receipts (${recs.length})`;
+      const { PDFDocument }=window.PDFLib;
+      const out=await PDFDocument.create();
+      let failed=0;
+      for(let k=0;k<recs.length;k++){
+        say(`Getting receipt ${k+1} of ${recs.length}…`);
+        try{
+          const bytes=await expReceiptBytes(recs[k]);
+          const isPdf=bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46;   // %PDF
+          if(isPdf){
+            const src=await PDFDocument.load(bytes,{ ignoreEncryption:true });
+            (await out.copyPages(src, src.getPageIndices())).forEach(pg=>out.addPage(pg));
+          } else {
+            let img;
+            if(bytes[0]===0xFF&&bytes[1]===0xD8) img=await out.embedJpg(bytes);
+            else if(bytes[0]===0x89&&bytes[1]===0x50) img=await out.embedPng(bytes);
+            else {   // other photo types: redraw as JPEG
+              const bmp=await createImageBitmap(new Blob([bytes]));
+              const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height; c.getContext('2d').drawImage(bmp,0,0);
+              const jb=await new Promise(res=>c.toBlob(res,'image/jpeg',0.9));
+              img=await out.embedJpg(new Uint8Array(await jb.arrayBuffer()));
+            }
+            const W=612,H=792,M=36, sc=Math.min((W-2*M)/img.width,(H-2*M)/img.height,1.5);
+            const w=img.width*sc,h=img.height*sc;
+            out.addPage([W,H]).drawImage(img,{ x:(W-w)/2, y:H-M-h, width:w, height:h });
+          }
+        }catch(err){ failed++; console.warn('receipt skipped', recs[k]&&recs[k].name, err); }
+      }
+      if(btn) btn._busy=false;
+      if(out.getPageCount()===0){ say(restore); toast('Could not load the receipts — check your connection and try again'); return; }
+      const name=`${String(j.name||'Job').replace(/[^\w .-]+/g,'').trim()||'Job'} - Receipts.pdf`;
+      const file=new File([await out.save()], name, { type:'application/pdf' });
+      const note=failed?` · ${failed} could not be added`:'';
+      const touch=window.matchMedia&&window.matchMedia('(pointer:coarse)').matches;
+      if(touch && navigator.canShare && navigator.canShare({ files:[file] })){
+        if(btn) btn._file=file;
+        say('Receipts ready — tap to share or print'); toast(`${recs.length-failed} receipts in one PDF${note}`);
+        return;
+      }
+      const url=URL.createObjectURL(file), a=document.createElement('a');
+      a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+      say(restore); toast(`Saved ${name}${note}`);
+    };
     window.openExpenseInvoice=function(i){
       const j=curJob(); if(!j) return;
       const e=(j.expenses||[])[i]; if(!e || !e.invoiceFile) return;
@@ -9634,7 +9772,9 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       const ci=jobColumns.findIndex(c=>c.id===j.col),next=jobColumns[ci+1];
       if(!next){toast('Already at final stage');return}
       if(next.locked){toast(`${next.name} is locked`);return}
+      if(window.crmLost && crmLost.isLostStage(next)){ crmLost.open(j.id,next.id); return; }
       if(!canMoveToStage(j,next.id))return;
+      if(!canEnterContractStage(j,next))return;
       const fromStageName = jobColumns.find(c=>c.id===j.col)?.name||j.col;
       j.col=next.id;logActivity(j,'stage','Stage changed',`${fromStageName} → ${next.name}`);saveToStorage();toast(`Moved to ${next.name}`);renderBoard();
       if($('jobsPage')?.style.display!=='none') renderJobsPage();
@@ -9841,8 +9981,37 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       wirePhotoFunctions();
     }
     window.phRefresh = phRerender;
+    // While photos upload, each finished one used to redraw the whole tab straight
+    // away, which threw the page back and fought your finger. Now the redraw waits
+    // until you've stopped touching / scrolling, several finished photos share one
+    // redraw, and the scroll position is put back afterwards.
+    function phScroller(){
+      for(let el=body; el && el!==document.documentElement; el=el.parentElement){
+        const oy=getComputedStyle(el).overflowY;
+        if((oy==='auto'||oy==='scroll') && el.scrollHeight>el.clientHeight+1) return el;
+      }
+      return document.scrollingElement||document.documentElement;
+    }
+    function phRerenderKeepScroll(){
+      if(openJobId!==j.id || activeTab!=='photos' || !body.isConnected) return;
+      const sc=phScroller(), top=sc.scrollTop, h=body.offsetHeight;
+      body.style.minHeight=h+'px';            // hold the height so the page can't jump while it redraws
+      phRerender();
+      sc.scrollTop=top;
+      requestAnimationFrame(()=>{ body.style.minHeight=''; sc.scrollTop=top; });
+    }
+    let phSoonT=null, phSoonSince=0;
+    function phRerenderSoon(){
+      if(!phSoonSince) phSoonSince=Date.now();
+      clearTimeout(phSoonT);
+      phSoonT=setTimeout(function tick(){
+        const busy=window.__ssTouching || (Date.now()-(window.__ssScrollAt||0) < 450);
+        if(busy && Date.now()-phSoonSince < 10000){ phSoonT=setTimeout(tick, 250); return; }
+        phSoonSince=0; phRerenderKeepScroll();
+      }, 350);
+    }
     if(window._phUploadedHandler) window.removeEventListener('crmphotos:uploaded', window._phUploadedHandler);
-    window._phUploadedHandler = e => { if(e.detail && e.detail.jobId===j.id) phRerender(); };
+    window._phUploadedHandler = e => { if(e.detail && e.detail.jobId===j.id) phRerenderSoon(); };
     window.addEventListener('crmphotos:uploaded', window._phUploadedHandler);
 
     // In-app camera: photos go straight to the job, never to the camera roll.
@@ -9863,7 +10032,7 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
       if(window.crmPhotos && j._sb && window.sb){
         // Shrinks each photo, makes a thumbnail, uploads (or waits for signal).
         await window.crmPhotos.addFiles(j, sectionKey, images);
-        phRerender();
+        phRerenderSoon();
         toast(navigator.onLine===false ? 'Saved — photos will upload when you have signal' : 'Photos uploaded');
         return;
       }
@@ -10111,6 +10280,8 @@ function renderDetailTab(j,u,col,jobPipeline,jobColumns){
     window.contractAddFiles=async function(files){
       const pending=Array.from(files);
       if(!pending.length) return;
+      // read net claim, deductible and depreciation off the paper, alongside the upload (crm-contract.js)
+      try{ if(window.crmContract && window.crmContract.readPaper) window.crmContract.readPaper(j, pending); }catch(e){ console.warn('[contract] read', e); }
       toast('Uploading…');
       const records=await Promise.all(pending.map(f=>intakeJobFile(f,'contract',null)));
       j.contracts.push(...records);
@@ -12026,7 +12197,12 @@ $('saveJob').onclick=async ()=>{
 
   if(editingJobId){
     const j=jobs.find(x=>x.id===editingJobId);
+    // Lost Lead picked in this form: save the rest, then ask why it was lost (crm-lost.js).
+    let askLost=null;
+    if(j&&j.col!==claimData.col&&window.crmLost&&crmLost.isLostStage(columnsForPipeline(claimData.pipeline||j.pipeline||'insurance').find(c=>c.id===claimData.col))){ askLost=claimData.col; claimData.col=j.col; }
     if(j&&j.col!==claimData.col&&!canMoveToStage(j,claimData.col))return;
+    // The stage picked in this form goes through the same Contract Signed check as a drag.
+    if(j&&j.col!==claimData.col&&!canEnterContractStage(j,columnsForPipeline(claimData.pipeline||j.pipeline||'insurance').find(c=>c.id===claimData.col),true))return;
     if(j){
       // ── Activity log: detect what changed ──
       const oldStage = j.col, newStage = claimData.col;
@@ -12070,7 +12246,10 @@ $('saveJob').onclick=async ()=>{
     renderBoard();
     if($('jobsPage')?.style.display!=='none') renderJobsPage();
     if($('detailOverlay').classList.contains('open')) renderDetailPanel();
+    if(askLost && j) crmLost.open(j.id, askLost);
   } else {
+    // A brand-new job has no price or contract yet, so it can't start in Contract Signed.
+    if(!canEnterContractStage({potVal:0},columnsForPipeline(claimData.pipeline||'insurance').find(c=>c.id===claimData.col),true))return;
     const newJob = Object.assign({id:'j'+Date.now(),name,priority:'low',docs:0,notes:0,tasks:0,tasksDone:0,potVal:'0.00',paidVal:'0.00',created:new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})},claimData);
     newJob.timeline = [];
     syncPmExpense(newJob);
@@ -12158,10 +12337,53 @@ $('agentViewDrop').addEventListener('click',e=>e.stopPropagation());
 });
 
 
+// Is a finger down / is something scrolling right now? Background redraws wait for this.
+window.__ssTouching=false; window.__ssScrollAt=0;
+document.addEventListener('touchstart',()=>{ window.__ssTouching=true; },{passive:true,capture:true});
+['touchend','touchcancel'].forEach(t=>document.addEventListener(t,e=>{ window.__ssTouching=!!(e.touches&&e.touches.length); window.__ssScrollAt=Date.now(); },{passive:true,capture:true}));
+document.addEventListener('scroll',()=>{ window.__ssScrollAt=Date.now(); },{passive:true,capture:true});
+
 // ── PHONE SEARCH: full-screen, shows matching jobs as you type ──
 const GS_RECENT_KEY='stormshield_gs_recent_v1';
 function gsRecent(){ try{ return JSON.parse(localStorage.getItem(GS_RECENT_KEY)||'[]'); }catch(e){ return []; } }
 function gsRemember(id){ try{ const r=gsRecent().filter(x=>x!==id); r.unshift(id); localStorage.setItem(GS_RECENT_KEY, JSON.stringify(r.slice(0,6))); }catch(e){} }
+// ── Search works before the jobs finish loading ──
+// Each load saves a small list (name, address, phone, claim #, stage) on this
+// device. Opening search before the fresh jobs arrive searches that list, then
+// swaps to the live jobs the moment they land. Cleared on sign out.
+const GS_JOBS_KEY='stormshield_gs_jobs_v1';
+let gsSavedJobs=null;
+function gsSaved(){
+  if(gsSavedJobs) return gsSavedJobs;
+  try{ const a=JSON.parse(localStorage.getItem(GS_JOBS_KEY)||'[]'); gsSavedJobs=Array.isArray(a)?a:[]; }catch(e){ gsSavedJobs=[]; }
+  return gsSavedJobs;
+}
+function gsSaveJobs(){
+  try{
+    const out=(jobs||[]).map(j=>{ const u=gsRep(j); return { _cached:1, id:j.id, name:j.name, address:j.address, phone:j.phone, email:j.email,
+      claimNum:j.claimNum, policyNum:j.policyNum, carrier:j.carrier, source:j.source, pipeline:j.pipeline, col:j.col, user:j.user,
+      potVal:j.potVal, created:j.created, _st:gsStage(j), _sc:gsStageColor(j), _pl:gsPipelineName(j), _rep:u?u.name:'' }; });
+    localStorage.setItem(GS_JOBS_KEY, JSON.stringify(out)); gsSavedJobs=null;
+  }catch(e){}
+}
+function gsJobsReady(){ return !!window.__jobsLoaded; }
+function gsAll(){
+  const live=(typeof jobs!=='undefined'&&jobs)||[];
+  return (gsJobsReady() || live.length) ? live : gsSaved();
+}
+// Tapped a job before the load finished: open it as soon as it is in.
+function gsOpenJob(id){
+  if((jobs||[]).some(j=>j.id===id)){ if(typeof openDetail==='function') openDetail(id); return; }
+  if(gsJobsReady()){ toast('Job not found'); return; }
+  window.__gsPendingOpen=id; toast('Opening…');
+}
+window.onJobsLoaded=function(){
+  gsSaveJobs();
+  const o=document.getElementById('gsOverlay');
+  if(o && o.classList.contains('open')){ try{ gsRender(); }catch(e){} }
+  const id=window.__gsPendingOpen; window.__gsPendingOpen=null;
+  if(id) setTimeout(()=>{ if((jobs||[]).some(j=>j.id===id)){ if(typeof openDetail==='function') openDetail(id); } else toast('That job is no longer in the list'); }, 60);
+};
 window.gsOpen=function(){
   const o=document.getElementById('gsOverlay'); if(!o) return;
   clearTimeout(window.__gsOutT); o.classList.remove('gs-out');
@@ -12188,6 +12410,7 @@ window.gsClose=function(){
 };
 window.gsClear=function(){ const inp=document.getElementById('gsInput'); inp.value=''; gsRender(); inp.focus(); };
 function gsStage(j){
+  if(j._cached) return j._st||'';
   try{ const c=columnsForPipeline(j.pipeline).find(c=>c.id===j.col); return c?c.name:''; }catch(e){ return ''; }
 }
 function gsStageClosed(j){
@@ -12195,10 +12418,12 @@ function gsStageClosed(j){
     return c.closed===true || ['denied','closed-denied','lost-lead','lost_lead'].includes(String(c.id).toLowerCase()) || /lost|denied/i.test(c.name||''); }catch(e){ return false; }
 }
 function gsPipelineName(j){
+  if(j._cached) return j._pl||'';
   try{ if(!Array.isArray(pipelines) || pipelines.length<2) return ''; const p=pipelines.find(p=>p.id===(j.pipeline||'insurance')); return p?p.name:''; }catch(e){ return ''; }
 }
 function gsMatch(j,q){ return jobSmartMatch(j,q); }
 function gsStageColor(j){
+  if(j._cached) return j._sc||'#8B93A3';
   try{ const c=columnsForPipeline(j.pipeline).find(c=>c.id===j.col); if(!c) return '#8B93A3';
     const lost=/lost|denied/i.test(c.name||'') || ['denied','closed-denied','lost-lead','lost_lead'].includes(String(c.id).toLowerCase());   // finished jobs keep their own color
     return lost?'#F87171':(c.color||'#8B93A3'); }catch(e){ return '#8B93A3'; }
@@ -12243,14 +12468,16 @@ window.gsRender=function(){
   const raw=(document.getElementById('gsInput').value||'').trim();
   const q=raw.toLowerCase();
   document.getElementById('gsClear').style.visibility = raw ? 'visible' : 'hidden';
-  const all=(typeof jobs!=='undefined'&&jobs)||[];
+  const all=gsAll();
+  const loading=!gsJobsReady();
   let html='';
   if(!q){
     const rec=gsRecent().map(id=>all.find(j=>j.id===id)).filter(Boolean), qs=gsQueries();
     html = (qs.length ? `<div class="gs-label gs-label-row"><span>Recent searches</span><button type="button" class="gs-clearq" onclick="gsClearQueries()">Clear</button></div>
         <div class="gs-chips">${qs.map(t=>`<button type="button" class="gs-chip" data-gs-q="${escapeHtml(t)}"><i class="ti ti-clock"></i>${escapeHtml(t)}</button>`).join('')}</div>` : '')
       + (rec.length ? `<div class="gs-label">Recently opened</div>`+rec.map(j=>gsRow(j,'')).join('') : '')
-      || `<div class="gs-empty"><i class="ti ti-search"></i>Search by name, address, phone, email, claim #, policy #, carrier or stage.</div>`;
+      || (loading && !all.length ? `<div class="gs-empty"><i class="ti ti-loader-2"></i>Loading jobs… start typing, results show as soon as they are in.</div>`
+      : `<div class="gs-empty"><i class="ti ti-search"></i>Search by name, address, phone, email, claim #, policy #, carrier or stage.</div>`);
   } else if(window.__gsList && window.__gsList.q===raw){
     box.innerHTML=gsListHTML(all.filter(j=>gsMatch(j,q)), q, raw);
     gsWireList(box, raw);
@@ -12263,6 +12490,7 @@ window.gsRender=function(){
     hits.sort((a,b)=>((b.name||'').toLowerCase().startsWith(q))-((a.name||'').toLowerCase().startsWith(q)));
     html = hits.length
       ? `<div class="gs-label gs-label-row"><span>${hits.length} ${hits.length===1?'job':'jobs'}</span>${hits.length>1?`<button type="button" class="gs-clearq" onclick="gsShowList()">${gsIsDesktop()?'See all in Jobs list':'See all as a list'}</button>`:''}</div>`+hits.slice(0,50).map(j=>gsRow(j,q)).join('')+(hits.length>50?`<div class="gs-more">Showing first 50 — keep typing to narrow it down</div>`:'')
+      : loading ? `<div class="gs-empty"><i class="ti ti-loader-2"></i>Loading jobs… results for “${escapeHtml(raw)}” will show in a moment.</div>`
       : `<div class="gs-empty"><i class="ti ti-mood-empty"></i>No jobs match “${escapeHtml(raw)}”.</div>`;
   }
   if(q && gsIsDesktop()){
@@ -12271,7 +12499,7 @@ window.gsRender=function(){
   box.innerHTML=html;
   box.querySelectorAll('[data-gs-id]').forEach(r=>r.addEventListener('click',()=>{
     const id=r.dataset.gsId; gsRemember(id); if(raw) gsRememberQuery(raw); gsClose();
-    if(typeof openDetail==='function') openDetail(id);
+    gsOpenJob(id);
   }));
   box.querySelectorAll('[data-gs-q]').forEach(b=>b.addEventListener('click',()=>gsUseQuery(b.dataset.gsQ)));
   const add=box.querySelector('[data-gs-add]');
@@ -12311,7 +12539,7 @@ function gsListHTML(hits, q, raw){
     <button type="button" class="gs-tojobs" data-gs-jobs><i class="ti ti-list"></i>Open in Jobs list</button>`;
 }
 function gsWireList(box, raw){
-  box.querySelectorAll('[data-gs-id]').forEach(r=>r.addEventListener('click',()=>{ const id=r.dataset.gsId; gsRemember(id); gsRememberQuery(raw); gsClose(); if(typeof openDetail==='function') openDetail(id); }));
+  box.querySelectorAll('[data-gs-id]').forEach(r=>r.addEventListener('click',()=>{ const id=r.dataset.gsId; gsRemember(id); gsRememberQuery(raw); gsClose(); gsOpenJob(id); }));
   box.querySelectorAll('[data-gs-stage]').forEach(b=>b.addEventListener('click',()=>{ window.__gsList.stage=b.dataset.gsStage; gsRender(); }));
   box.querySelector('[data-gs-sort]')?.addEventListener('change',e=>{ window.__gsList.sort=e.target.value; gsRender(); });
   box.querySelector('[data-gs-jobs]')?.addEventListener('click',()=>gsOpenJobsList(raw));
@@ -16436,7 +16664,7 @@ function openCertificateOptions(jobId, mode){
       <div style="position:sticky;bottom:0;background:#141927;padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
         <button id="ccCancel" style="background:transparent;border:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer">Cancel</button>
         <button id="ccEmail" style="background:#2563EB;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-mail"></i> Save &amp; Email</button>
-        <button id="ccPrint" style="background:#059669;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-printer"></i> Save &amp; Print</button>
+        <button id="ccPrint" style="background:#059669;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-file-text"></i> Save &amp; Open</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -16494,20 +16722,39 @@ function certAssetUrl(file){
   try { return new URL(file, window.location.href).href; } catch(e){ return file; }
 }
 
-function renderCertificateOfCompletion(jobId){
+// Certificates open inside the CRM (same full-screen preview as estimates)
+// instead of a new browser window. A new window had no way to save the PDF
+// from the phone / home-screen app. On phones the main button opens the share
+// sheet: Save to Files, Messages, Mail, or any app.
+function certCanShareFiles(){
+  const touch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  return !!(touch && navigator.share && navigator.canShare);
+}
+function certPreview(html, o){
+  o = o || {};
+  const ov = quotePreviewOverlay({
+    noun: 'certificate',
+    pages: '.pg',
+    hide: '.btn',
+    fonts: window.crmCerts.CAPTURE_FONTS,
+    shareLabel: 'Share / Save',
+    shareText: o.shareText || '',
+    hint: o.hint || ''
+  });
+  ov.setHtml(html);
+  return ov;
+}
+function renderCertificateOfCompletion(jobId, o){
   const j = (window.jobs||[]).find(x=>String(x.id)===String(jobId)); if(!j){ toast('Job not found'); return; }
   const d = certCompletionData(j);
   const photos = d.includePhotos ? certCompletionPhotos(j) : [];
-  const win = window.open('','_blank');
-  if(!win){ toast('Allow pop-ups to print'); return; }
-  win.document.write(window.crmCerts.completionHtml(d, {
+  certPreview(window.crmCerts.completionHtml(d, {
     logoUrl: certAssetUrl('cert-logo.png'),
     signatureUrl: CERT_SIGNATURE_URL,
     signerName: CERT_SIGNER_NAME,
     company: d.ci,
     photos
-  }));
-  win.document.close();
+  }), o);
 }
 
 // Button entry points (Contract tab) — both open the options panel first.
@@ -16527,7 +16774,7 @@ function sendCertificateEmail(jobId){
   const coName = ci.name || 'StormShield Pro Roofing';
   const to = ((j.contract&&j.contract.email)||j.email||'').trim();
   const subject = encodeURIComponent(`Certificate of Completion — ${d.customer} (${d.certNo})`);
-  const body = encodeURIComponent(
+  const bodyText = (
 `Hi ${d.customer},
 
 Your roof at ${d.addr||'your property'} was completed on ${d.compDate}. Attached is your Certificate of Completion (No. ${d.certNo}).
@@ -16543,9 +16790,16 @@ ${ci.address||''}${ci.cityStateZip?', '+ci.cityStateZip:''}
 ${ci.phone||''}${ci.email?' | '+ci.email:''}
 ${d.website}`
   );
+  const body = encodeURIComponent(bodyText);
+  if(certCanShareFiles()){
+    // Phone: the share sheet attaches the PDF itself and carries this message.
+    renderCertificateOfCompletion(jobId, { shareText: bodyText, hint: 'Tap Share / Save, then pick Mail or Messages — the PDF is attached for you' + (to ? ' · ' + to : '') });
+    if(typeof logContact==='function') logContact(jobId, 'client', 'email', 'Certificate of Completion shared ('+d.certNo+')');
+    return;
+  }
   const proceed = confirm(
     "To email the Certificate of Completion:\n\n" +
-    "1. The certificate will open in a print window — choose \"Save as PDF\".\n" +
+    "1. The certificate will open — click \"Save PDF\".\n" +
     "2. Your email will open pre-filled to the homeowner" + (to ? "" : " (no email on file — add the address)") + ".\n" +
     "3. Attach the saved PDF and send.\n\n" +
     "Open the certificate now?"
@@ -16593,7 +16847,7 @@ function openWarrantyOptions(jobId, mode){
       <div style="position:sticky;bottom:0;background:#141927;padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end">
         <button id="wcCancel" style="background:transparent;border:1px solid var(--border);color:var(--muted);font-size:12px;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer">Cancel</button>
         <button id="wcEmail" style="background:#2563EB;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-mail"></i> Save &amp; Email</button>
-        <button id="wcPrint" style="background:#B8912F;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-printer"></i> Save &amp; Print</button>
+        <button id="wcPrint" style="background:#B8912F;color:#fff;border:none;font-size:12px;font-weight:700;padding:8px 14px;border-radius:6px;cursor:pointer"><i class="ti ti-file-text"></i> Save &amp; Open</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -16633,18 +16887,15 @@ function openWarrantyOptions(jobId, mode){
   q('wcEmail').onclick = () => { const id = collect(); close(); sendWarrantyEmail(id); };
 }
 
-function renderWarrantyCertificate(jobId){
+function renderWarrantyCertificate(jobId, o){
   const j = (window.jobs||[]).find(x=>String(x.id)===String(jobId)); if(!j){ toast('Job not found'); return; }
   const d = window.crmCerts.warrantyData(j, certTodayISO());
-  const win = window.open('','_blank');
-  if(!win){ toast('Allow pop-ups to print'); return; }
-  win.document.write(window.crmCerts.warrantyHtml(d, {
+  certPreview(window.crmCerts.warrantyHtml(d, {
     logoUrl: certAssetUrl('cert-logo.png'),
     signatureUrl: CERT_SIGNATURE_URL,
     signerName: CERT_SIGNER_NAME,
     company: getCompanyInfo()
-  }));
-  win.document.close();
+  }), o);
 }
 
 function sendWarrantyEmail(jobId){
@@ -16654,7 +16905,7 @@ function sendWarrantyEmail(jobId){
   const coName = ci.name || 'StormShield Pro Roofing';
   const to = ((j.contract&&j.contract.email)||j.email||'').trim();
   const subject = encodeURIComponent(`Lifetime Workmanship Warranty — ${d.owner} (${d.certNo})`);
-  const body = encodeURIComponent(
+  const bodyText = (
 `Hi ${d.owner},
 
 Attached is the Lifetime Workmanship Warranty for your roof at ${d.addr||'your property'} (Certificate No. ${d.certNo}).
@@ -16669,9 +16920,15 @@ ${coName}
 ${ci.address||''}${ci.cityStateZip?', '+ci.cityStateZip:''}
 ${ci.phone||''}${ci.email?' | '+ci.email:''}`
   );
+  const body = encodeURIComponent(bodyText);
+  if(certCanShareFiles()){
+    renderWarrantyCertificate(jobId, { shareText: bodyText, hint: 'Tap Share / Save, then pick Mail or Messages — the PDF is attached for you' + (to ? ' · ' + to : '') });
+    if(typeof logContact==='function') logContact(jobId, 'client', 'email', 'Lifetime Workmanship Warranty shared ('+d.certNo+')');
+    return;
+  }
   const proceed = confirm(
     "To email the warranty:\n\n" +
-    "1. The warranty will open in a print window — choose \"Save as PDF\".\n" +
+    "1. The warranty will open — click \"Save PDF\".\n" +
     "2. Your email will open pre-filled to the homeowner" + (to ? "" : " (no email on file — add the address)") + ".\n" +
     "3. Attach the saved PDF and send.\n\n" +
     "Open the warranty now?"
@@ -17405,6 +17662,35 @@ function printSubVoucher(j, sub, c, checkNo, extraLines){
   const win = window.open('', '_blank');
   if(!win){ toast('Allow pop-ups to print'); return; }
 
+  // Computers: a real PDF, one sheet per copy with folds on true thirds (see buildTriFoldReceiptPdf).
+  if(receiptAsPdf()){
+    const xl = (extraLines || []).filter(l => (parseFloat(l.amount)||0) > 0);
+    const rows = [];
+    if(!c.repair) (c.tiers || []).filter(t => t.sq > 0).forEach(t => rows.push([`${t.label||'Labor'} — ${t.sq} sq × $${t.rateAll||t.rate}/sq${t.rateParts&&t.rateParts.length>1?' ('+t.rateParts.join(' + ')+')':''}`, fmt(t.sq*(t.rateAll||t.rate))]));
+    if(c.decking) rows.push([`Decking replacement — ${c.sheets} sheets × $${SUB_PAY.perSheet}`, fmt(c.decking)]);
+    xl.forEach(l => rows.push([l.desc || 'Additional work', fmt(parseFloat(l.amount)||0)]));
+    if(c.repair && !xl.length && !c.decking) rows.push([`${c.payLabel} — see additional work`, '—']);
+    const co = ci.name || 'company', total = fmt(c.total);
+    const issued = `Check #${checkNo || '____________'} issued ${today} · Amount ${total}`;
+    openReceiptPdfIn(win, () => buildTriFoldReceiptPdf({
+      title: 'Payment Receipt',
+      docTitle: 'Payment Receipt' + (sub ? ' - ' + sub.name : '') + (addr ? ' - ' + addr.split(',')[0] : ''),
+      meta: [['Date:', today], ['Check #:', checkNo || '']],
+      payTo: [sub?.name || '_______________________', sub?.phone, sub?.specialty],
+      job: [j?.name, addr],
+      breakdownLabel: c.repair ? `${c.payLabel} Breakdown` : 'Labor Breakdown',
+      rows, total,
+      signLabel: 'Subcontractor signature / date',
+      issued, checkLine: `Amount: ${total}${checkNo ? ' · Check #' + checkNo : ''}`,
+      copies: [
+        ["Subcontractor's Copy — keep with your check", 'check'],
+        ['Office Copy — retained by ' + co, 'Retain this signed original for company records.'],
+        ['Accounting Copy — file with payables', 'Forward this copy to accounting for bookkeeping and reconciliation.'],
+      ],
+    }));
+    return;
+  }
+
   const headBlock = (tag) => `
       <div class="v-copytag">${tag}</div>
       <div class="v-head">
@@ -18042,6 +18328,19 @@ function paymentVoucherCss(accent){
     }
     .v-ver{position:fixed;bottom:8px;right:12px;font-size:10px;color:#aaa}
     @media print{.v-print-btn,.v-ver{display:none}}
+    /* Tri-fold pages: the dashed fold lines land exactly a third and two thirds down a
+       letter sheet (3.667in and 7.333in). The first panel is shorter by the 0.4in top
+       page margin. */
+    @media print{
+      .v-thirds .v-panel{height:3.667in;min-height:0}
+      .v-thirds .v-panel:first-child{height:3.267in}
+      /* The bottom section is only as tall as what is in it, and the check outline is a
+         little shorter than a real check (2.6in), so each copy stays on one sheet even
+         when a browser or printer uses bigger margins than the 0.4in asked for. */
+      .v-thirds .v-panel:last-child{height:auto}
+      .v-thirds .v-panel-check{padding-top:0.12in;align-items:flex-start}
+      .v-thirds .v-check-zone{height:2.6in}
+    }
 `;
 }
 
@@ -18165,6 +18464,190 @@ window.printCommVoucher = printCommVoucher;
 // ── PM fee payment receipt ─────────────────────────────────────────
 // Same fold-in-thirds layout as the commission statement: Project Manager's
 // copy (with a spot to tape the check), Office copy, Accounting copy.
+// Payment receipts as PDFs (PM fee, sub labor): three letter pages (payee copy with a
+// place to tape the check, office copy, accounting copy), each split into exact thirds
+// for a tri-fold. A PDF page is exactly one sheet, so a copy can't spill onto a second
+// sheet the way the web-page receipts could. Sizes are in points (72 = 1 inch).
+//   spec = { title, unpaid, draftNote, meta:[[label,value]], payTo:[lines], job:[lines],
+//            breakdownLabel, rows:[[label, amountText]], total, signLabel, issued,
+//            checkLine, copies:[[tag, 'check' | note]] }
+async function buildTriFoldReceiptPdf(spec){
+  const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+  const doc = await PDFDocument.create();
+  const F = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold), I = await doc.embedFont(StandardFonts.HelveticaOblique);
+  const NAVY = rgb(0.102,0.227,0.416), BLACK = rgb(0,0,0), GREY = rgb(0.4,0.4,0.4), LIGHT = rgb(0.72,0.72,0.72), RED = rgb(0.75,0.22,0.17), WHITE = rgb(1,1,1);
+  // The built-in PDF fonts only cover Western characters: swap what has a plain
+  // equivalent, drop accents they can't draw, and leave out anything else.
+  const okCh = {};
+  const safe = t => String(t == null ? '' : t).replace(/[‘’′]/g,"'").replace(/[“”″]/g,'"').replace(/−/g,'-').replace(/\s+/g,' ')
+    .split('').map(ch => {
+      if(okCh[ch] === undefined){ try{ F.encodeText(ch); okCh[ch] = ch; }catch(e){ const base = ch.normalize('NFD').replace(/[̀-ͯ]/g,''); let r = ''; try{ if(base){ F.encodeText(base); r = base; } }catch(_){} okCh[ch] = r; } }
+      return okCh[ch];
+    }).join('').trim();
+  const ci = getCompanyInfo();
+  const coName = safe(ci.name || '');
+  let logo = null;
+  try{
+    if(ci.logoDataUrl){
+      const bin = atob(String(ci.logoDataUrl).split(',')[1] || ''), u8 = new Uint8Array(bin.length);
+      for(let n = 0; n < bin.length; n++) u8[n] = bin.charCodeAt(n);
+      logo = (u8[0] === 0x89) ? await doc.embedPng(u8) : await doc.embedJpg(u8);
+    }
+  }catch(e){ logo = null; }
+
+  const W = 612, H = 792, T = H / 3, L = 44, R = W - 44;
+  const allRows = (spec.rows || []).map(r => [safe(r[0]), safe(r[1])]);
+  // How many breakdown lines fit in the middle third (the payee copy also holds the
+  // signature lines there). Lines tighten up first; past that the panel shows the
+  // first few plus a pointer, and every line is listed on an extra page at the end.
+  const FIT = 11;
+  const overflow = allRows.length > FIT;
+  const rows = overflow ? allRows.slice(0, FIT - 1).concat([['… plus ' + (allRows.length - (FIT - 1)) + ' more lines — see the itemized page', '']]) : allRows;
+  const pitch = rows.length <= 7 ? 14 : rows.length <= 9 ? 12 : 10.5, rowSize = rows.length <= 7 ? 9.5 : rows.length <= 9 ? 8.5 : 7.5;
+
+  const tools = pg => {
+    // y is measured down from the top of the sheet
+    const text = (t, x, y, o) => { o = o || {}; const f = o.font || F; let size = o.size || 10, str = safe(t);
+      if(o.max){ while(size > (o.minSize || size) && f.widthOfTextAtSize(str, size) > o.max) size -= 0.5;
+        while(str.length > 4 && f.widthOfTextAtSize(str, size) > o.max) str = str.slice(0, -4).trimEnd() + '...'; }
+      const w = f.widthOfTextAtSize(str, size);
+      pg.drawText(str, { x: o.right ? x - w : o.center ? x - w / 2 : x, y: H - y, size, font: f, color: o.color || BLACK }); return w; };
+    const line = (x1, y1, x2, y2, o) => pg.drawLine(Object.assign({ start:{ x:x1, y:H-y1 }, end:{ x:x2, y:H-y2 }, thickness:0.7, color:BLACK }, o || {}));
+    const label = (t, x, y) => text(String(t).toUpperCase(), x, y, { font:B, size:7.5, color:NAVY });
+    return { text, line, label };
+  };
+
+  (spec.copies || []).forEach(([tag, third]) => {
+    const pg = doc.addPage([W, H]);
+    const { text, line, label } = tools(pg);
+
+    // fold lines at exactly one third and two thirds
+    [T, 2*T].forEach(y => { line(0, y, W - 34, y, { thickness:0.5, color:LIGHT, dashArray:[3,3] }); text('FOLD', W - 30, y + 2, { size:5.5, color:LIGHT }); });
+
+    // ── top third: who / what ──
+    const tagW = B.widthOfTextAtSize(safe(tag).toUpperCase(), 7.5) + 16;
+    pg.drawRectangle({ x:L, y:H-40, width:tagW, height:14, color:NAVY });
+    text(safe(tag).toUpperCase(), L + 8, 36, { font:B, size:7.5, color:WHITE });
+    let cx = L;
+    if(logo){ const lh = 40, lw = Math.min(70, logo.width * lh / logo.height); pg.drawImage(logo, { x:L, y:H-96, width:lw, height:lh }); cx = L + lw + 10; }
+    text(coName, cx, 68, { font:B, size:13, color:NAVY, max:270 });
+    [ci.address, ci.cityStateZip, ci.phone].filter(Boolean).forEach((t, n) => text(t, cx, 80 + n*10.5, { size:8, max:270 }));
+    const tw = text(String(spec.title || 'Payment Receipt').toUpperCase(), R, 68, { font:B, size:13, color:NAVY, right:true });
+    if(spec.unpaid) text('(UNPAID)', R - tw - 6, 68, { font:B, size:13, color:RED, right:true });
+    (spec.meta || []).filter(m => m && m[1]).forEach(([k, v], n) => { const vw = text(v, R, 82 + n*12, { size:9, right:true }); text(k, R - vw - 4, 82 + n*12, { font:B, size:9, color:NAVY, right:true }); });
+    line(L, 108, R, 108, { thickness:2.2, color:NAVY });
+    const col2 = L + (R - L) / 2 + 8;
+    label('Pay to', L, 126); label('Job', col2, 126);
+    (spec.payTo || []).filter(Boolean).forEach((t, n) => text(t, L, 140 + n*13, { font: n ? F : B, size:10, max:240, minSize:8 }));
+    (spec.job || []).filter(Boolean).forEach((t, n) => text(t, col2, 140 + n*13, { size:10, max:R - col2, minSize:8 }));
+
+    // ── middle third: the money ──
+    const m0 = T;
+    label(spec.breakdownLabel || 'Payment breakdown', L, m0 + 30);
+    let y = m0 + 48;
+    rows.forEach(([lab, amt]) => {
+      const aw = amt ? text(amt, R - 6, y, { size:rowSize, right:true }) : 0;
+      text(lab, L + 6, y, { size:rowSize, max:R - L - 24 - aw, minSize:7, color: amt ? BLACK : GREY });
+      line(L, y + pitch * 0.38, R, y + pitch * 0.38, { thickness:0.3, color:rgb(0.88,0.88,0.88) });
+      y += pitch;
+    });
+    y += 2 - pitch * 0.62;
+    line(L, y, R, y, { thickness:1.6, color:NAVY });
+    text('TOTAL PAYMENT', L + 6, y + 17, { font:B, size:12, color:NAVY }); text(spec.total, R - 6, y + 17, { font:B, size:12, color:NAVY, right:true });
+    if(spec.draftNote) text(spec.draftNote, L, y + 34, { size:8, color:GREY, max:R - L });
+    const sign = sy => { const mid = L + (R - L) / 2;
+      line(L, sy, mid - 14, sy); line(mid + 14, sy, R, sy);
+      text(spec.signLabel || 'Signature / date', L, sy + 11, { size:8, color:GREY });
+      text('Approved by / date — ' + coName, mid + 14, sy + 11, { size:8, color:GREY, max:R - mid - 14 }); };
+
+    // ── bottom third ──
+    const b0 = 2 * T;
+    if(third === 'check'){
+      sign(Math.max(m0 + 150, Math.min(y + 62, b0 - 22)));
+      // outline of a business check (8.25in x 3in is wider than the printable sheet, so 7.8in x 3in)
+      const zw = 7.8 * 72, zh = 3 * 72, zx = (W - zw) / 2, zy = b0 + (T - zh) / 2;
+      pg.drawRectangle({ x:zx, y:H - zy - zh, width:zw, height:zh, borderColor:GREY, borderWidth:1, borderDashArray:[4,3] });
+      const c = 12; [[zx, zy, 1, 1], [zx + zw, zy, -1, 1], [zx, zy + zh, 1, -1], [zx + zw, zy + zh, -1, -1]].forEach(([x, yy, dx, dy]) => { line(x, yy, x + c*dx, yy, { thickness:1.6, color:GREY }); line(x, yy, x, yy + c*dy, { thickness:1.6, color:GREY }); });
+      text('tape check top edge here', W / 2, zy + 11, { size:7, color:LIGHT, center:true });
+      text('ATTACH CHECK HERE', W / 2, zy + zh / 2 - 8, { font:B, size:13, color:LIGHT, center:true });
+      text('Business check 8.25" x 3" · tape the TOP edge', W / 2, zy + zh / 2 + 8, { size:9, color:LIGHT, center:true });
+      text(spec.checkLine || '', W / 2, zy + zh / 2 + 24, { size:10, color:GREY, center:true, max:zw - 40 });
+    } else {
+      pg.drawRectangle({ x:L, y:H - (b0 + 54), width:R - L, height:26, borderColor:LIGHT, borderWidth:0.7, color:rgb(0.98,0.98,0.98) });
+      text(spec.issued || '', L + 8, b0 + 45, { size:9, max:R - L - 16, minSize:7.5 });
+      sign(b0 + 110);
+      text(third, L, b0 + 150, { font:I, size:7.5, color:GREY });
+    }
+  });
+
+  // Very long breakdowns: every line, once, on its own page(s) at the end.
+  if(overflow){
+    let pg = null, t = null, y = 0;
+    allRows.forEach(([lab, amt], n) => {
+      if(!pg || y > H - 70){
+        pg = doc.addPage([W, H]); t = tools(pg);
+        t.text(coName, L, 50, { font:B, size:13, color:NAVY });
+        t.text('ITEMIZED BREAKDOWN' + (n ? ' (CONTINUED)' : ''), R, 50, { font:B, size:11, color:NAVY, right:true });
+        t.text([].concat(spec.payTo || []).filter(Boolean)[0] + ' · ' + ([].concat(spec.job || []).filter(Boolean).join(' · ')), L, 66, { size:9, color:GREY, max:R - L });
+        t.line(L, 74, R, 74, { thickness:2.2, color:NAVY }); y = 94;
+      }
+      const aw = t.text(amt, R - 6, y, { size:9.5, right:true });
+      t.text(lab, L + 6, y, { size:9.5, max:R - L - 24 - aw, minSize:7 });
+      t.line(L, y + 5, R, y + 5, { thickness:0.3, color:rgb(0.88,0.88,0.88) }); y += 15;
+    });
+    t.line(L, y, R, y, { thickness:1.6, color:NAVY });
+    t.text('TOTAL PAYMENT', L + 6, y + 17, { font:B, size:12, color:NAVY }); t.text(spec.total, R - 6, y + 17, { font:B, size:12, color:NAVY, right:true });
+  }
+  doc.setTitle(safe(spec.docTitle || spec.title || 'Payment Receipt'));
+  return await doc.save();
+}
+window.buildTriFoldReceiptPdf = buildTriFoldReceiptPdf;
+
+// Open a receipt PDF in a tab that was already opened by the tap.
+function openReceiptPdfIn(win, build){
+  try{ win.document.write('<p style="font-family:sans-serif;padding:20px">Preparing receipt…</p>'); }catch(e){}
+  build().then(bytes => {
+    win.location.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
+  }).catch(err => {
+    console.warn('receipt PDF failed', err);
+    try{ win.close(); }catch(e){}
+    toast('Could not build the PDF — try again');
+  });
+}
+// Receipts open as PDFs on computers; phones keep the web-page version.
+function receiptAsPdf(){ return !!window.PDFLib && !(window.matchMedia && window.matchMedia('(pointer:coarse)').matches); }
+
+async function buildPmFeeReceiptPdf(j, pm){
+  const amount = parseFloat(j.pmFee != null ? j.pmFee : 250) || 0;
+  const paid = !!j.pmFeePaid;
+  const payDate = (paid && j.pmFeePaidDate) ? new Date(j.pmFeePaidDate + 'T12:00:00') : new Date();
+  const dateText = payDate.toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
+  const method = paid ? (j.pmFeePaidMethod || 'Check') : '';
+  const notes = paid ? (j.pmFeePaidNotes || '') : '';
+  const checkNo = paySplitCheck(notes).checkNo || (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '';
+  const addr = (j.address && j.address !== '—') ? j.address : '';
+  const money = _cvMoney(amount), co = getCompanyInfo().name || 'company';
+  return buildTriFoldReceiptPdf({
+    title: 'Payment Receipt', unpaid: !paid,
+    docTitle: 'Payment Receipt - ' + (pm.name || '') + (addr ? ' - ' + addr.split(',')[0] : ''),
+    draftNote: paid ? '' : 'Not yet marked paid in Payroll — record the payment to finalize this receipt.',
+    meta: [['Date:', dateText], ['Check #:', checkNo], ['Method:', (method && method !== 'Check') ? method : '']],
+    payTo: [pm.name || '_______________________', pm.phone, 'Project Manager'],
+    job: [j.name, addr, j.claimNum ? 'Claim #' + j.claimNum : ''],
+    breakdownLabel: 'Payment breakdown',
+    rows: [['Project management fee', money]], total: money,
+    signLabel: 'Project manager signature / date',
+    issued: ((method === 'Check' || !method) ? 'Check #' + (checkNo || '____________') : method) + ' ' + (paid ? 'issued' : 'to be issued') + ' ' + dateText + ' · Amount ' + money + ' · Pay to ' + (pm.name || ''),
+    checkLine: 'Amount: ' + money + (checkNo ? ' · Check #' + checkNo : '') + ' · Pay to ' + (pm.name || ''),
+    copies: [
+      ["Project Manager's Copy — keep with your check", 'check'],
+      ['Office Copy — retained by ' + co, 'Retain this signed original for company records.'],
+      ['Accounting Copy — file with payroll', 'Forward this copy to accounting for payroll and reconciliation.'],
+    ],
+  });
+}
+window.buildPmFeeReceiptPdf = buildPmFeeReceiptPdf;
+
 function printPmFeeReceipt(jobId){
   const j = (window.jobs || jobs || []).find(x => x.id === jobId);
   if(!j){ toast('Job not found'); return; }
@@ -18172,6 +18655,13 @@ function printPmFeeReceipt(jobId){
   if(!pm){ toast('No project manager on this job'); return; }
   const win = window.open('', '_blank');
   if(!win){ toast('Allow pop-ups to print'); return; }
+
+  // Computers: open the receipt as a real PDF. A PDF page is exactly one letter
+  // sheet, so each copy prints on one sheet and the fold lines sit on true thirds
+  // no matter which browser or printer margins are in use. (The web-page version
+  // below depended on the browser's print margins and spilled onto a second sheet
+  // in some of them.) Phones keep the web-page version.
+  if(receiptAsPdf()){ openReceiptPdfIn(win, () => buildPmFeeReceiptPdf(j, pm)); return; }
 
   const ci = getCompanyInfo();
   const accent = '#1a3a6a';
@@ -18183,7 +18673,7 @@ function printPmFeeReceipt(jobId){
   const method = paid ? (j.pmFeePaidMethod || 'Check') : '';
   const notes = paid ? (j.pmFeePaidNotes || '') : '';
   // Check # isn't a separate field on PM payments — pick it out of the notes ("#1042", "check 1042", "ck 1042").
-  const checkNo = (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '';
+  const checkNo = paySplitCheck(notes).checkNo || (notes.match(/(?:#|\bche?c?k\.?\s*#?\s*|\bck\.?\s*#?\s*)(\d{2,})/i) || [])[1] || '';
   const addr = (j.address && j.address !== '—') ? j.address : '';
   const esc = escapeHtml;
   const draft = !paid;
@@ -18242,7 +18732,7 @@ function printPmFeeReceipt(jobId){
   const issued = `<div class="v-issued">${(method==='Check'||!method)?`Check #${checkNo?esc(checkNo):'____________'}`:esc(method)} ${paid?'issued':'to be issued'} ${dateText} · Amount ${fmt(amount)} · Pay to ${esc(pm.name||'')}</div>`;
 
   const page = (tag, third, last) => `
-    <div class="v-page${last?' v-page-last':''}">
+    <div class="v-page v-thirds${last?' v-page-last':''}">
       <div class="v-panel">${headBlock(tag)}</div>
       <div class="v-panel">${breakdownBlock}${third===null?signRow:''}</div>
       <div class="v-panel${third===null?' v-panel-check':''}">${third===null?checkZone:third}</div>
@@ -20688,7 +21178,7 @@ async function quoteRenderPages(doc, o){
   await loadIn('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', 'html2canvas');
   await loadIn('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'jspdf');
   if(doc.fonts){
-    const faces = ['700 16px "Playfair Display"', '600 16px "Playfair Display"', 'italic 600 16px "Playfair Display"', '400 16px "Source Sans 3"', '600 16px "Source Sans 3"', '700 16px "Source Sans 3"'];
+    const faces = o.fonts || ['700 16px "Playfair Display"', '600 16px "Playfair Display"', 'italic 600 16px "Playfair Display"', '400 16px "Source Sans 3"', '600 16px "Source Sans 3"', '700 16px "Source Sans 3"'];
     try { await Promise.race([Promise.all(faces.map(f => doc.fonts.load(f))), new Promise(r => setTimeout(r, 4000))]); } catch(e){}
     if(doc.fonts.ready) await doc.fonts.ready;
   }
@@ -20696,7 +21186,7 @@ async function quoteRenderPages(doc, o){
   await new Promise(r => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
   try {
     const out = [];
-    const pages = doc.querySelectorAll('.a-page, .q-cover, .q-page');
+    const pages = doc.querySelectorAll(o.pages || '.a-page, .q-cover, .q-page');
     for(const el of pages){
       const shadow = el.style.boxShadow; el.style.boxShadow = 'none';
       out.push(await win.html2canvas(el, { scale: o.scale || 2, useCORS:true, backgroundColor:'#ffffff', windowWidth:900, logging:false }));
@@ -20864,7 +21354,14 @@ window.openQuoteEmailDialog = openQuoteEmailDialog;
 // Shows the estimate inside the CRM (full screen) instead of a new tab, so the
 // home-screen web app and phones always have Close, Save PDF and Print, and the
 // phone's back gesture closes it.
-function quotePreviewOverlay(){
+// opts (all optional) let other documents reuse this screen — the certificates do:
+//   noun: 'certificate' (wording), pages: CSS selector of the letter pages,
+//   fonts: faces to wait for, hide: extra in-page buttons to hide,
+//   shareText: message sent along with the PDF on phones, hint: line shown under the bar.
+function quotePreviewOverlay(opts){
+  opts = opts || {};
+  const noun = opts.noun || 'estimate', Noun = noun.charAt(0).toUpperCase() + noun.slice(1);
+  const capOpts = { pages: opts.pages, fonts: opts.fonts };
   const old = document.getElementById('qpvOverlay'); if(old && old.__close) old.__close(true);
   if(!document.getElementById('qpvStyles')){
     const st = document.createElement('style'); st.id = 'qpvStyles';
@@ -20890,9 +21387,9 @@ function quotePreviewOverlay(){
   }
   const ov = document.createElement('div'); ov.id = 'qpvOverlay';
   ov.innerHTML = '<div class="qpv-bar"><button type="button" class="x" data-a="close" aria-label="Close preview">✕ Close</button>'
-    + '<div class="qpv-t">Preparing estimate…</div>'
+    + '<div class="qpv-t">Preparing ' + noun + '…</div>'
     + '<button type="button" class="pri" data-a="pdf" disabled>Save PDF</button><button type="button" data-a="print" disabled>Print</button></div>'
-    + '<div class="qpv-msg"></div><div class="qpv-wait">Preparing estimate…</div>';
+    + '<div class="qpv-msg"></div><div class="qpv-wait">Preparing ' + noun + '…</div>';
   document.body.appendChild(ov);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
   const msgEl = ov.querySelector('.qpv-msg'), titleEl = ov.querySelector('.qpv-t');
@@ -20928,17 +21425,17 @@ function quotePreviewOverlay(){
     let wait = ov.querySelector('.qpv-wait');
     if(asImages){ if(wait) wait.textContent = 'Preparing preview…'; }
     else if(wait) wait.remove();
-    frame = document.createElement('iframe'); frame.title = 'Estimate preview';
+    frame = document.createElement('iframe'); frame.title = Noun + ' preview';
     if(asImages) frame.className = 'qpv-off';
     frame.srcdoc = html;
     frame.addEventListener('load', async () => {
       let doc = null;
-      try { doc = frame.contentDocument; titleEl.textContent = doc.title || 'Estimate'; } catch(e){ titleEl.textContent = 'Estimate'; }
+      try { doc = frame.contentDocument; titleEl.textContent = doc.title || Noun; } catch(e){ titleEl.textContent = Noun; }
       // Hide any print button inside the page — the bar above has one
-      try { doc.querySelectorAll('.q-print-btn,.a-bar').forEach(b => b.style.display = 'none'); } catch(e){}
+      try { doc.querySelectorAll('.q-print-btn,.a-bar' + (opts.hide ? ',' + opts.hide : '')).forEach(b => b.style.display = 'none'); } catch(e){}
       if(asImages && doc){
         try {
-          pageCanvases = await quoteRenderPages(doc, { scale: 2 });
+          pageCanvases = await quoteRenderPages(doc, Object.assign({ scale: 2 }, capOpts));
           if(closed) return;
           const box = document.createElement('div'); box.className = 'qpv-pages';
           box.innerHTML = '<div class="qpv-hint">Tap a page to zoom in</div>';
@@ -20956,21 +21453,27 @@ function quotePreviewOverlay(){
         }
       }
       pdfBtn.disabled = false; printBtn.disabled = false;
+      if(opts.hint) say(opts.hint);
     });
     ov.appendChild(frame);
   }
   function showError(text){
     clearTimeout(waitTimer);
     const wait = ov.querySelector('.qpv-wait'); if(wait){ wait.style.color = '#B91C1C'; wait.textContent = text; }
-    titleEl.textContent = 'Estimate';
+    titleEl.textContent = Noun;
   }
 
   // Reuse the page images already shown on phones, so Save PDF is instant and identical
-  const makePdf = () => pageCanvases ? Promise.resolve(quotePdfFromCanvases(frame.contentDocument, pageCanvases)) : quotePdfFromDoc(frame.contentDocument);
+  const makePdf = () => pageCanvases ? Promise.resolve(quotePdfFromCanvases(frame.contentDocument, pageCanvases)) : quotePdfFromDoc(frame.contentDocument, capOpts);
   const isTouch = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  // Phones: the button opens the share sheet (Save to Files, Messages, Mail, any app)
+  const pdfLabel = (opts.shareLabel && isTouch && navigator.canShare) ? opts.shareLabel : 'Save PDF';
+  pdfBtn.textContent = pdfLabel;
   async function shareOrDownload(file){
     if(isTouch && navigator.canShare && navigator.canShare({ files:[file] })){
-      try { await navigator.share({ files:[file], title: file.name.replace(/\.pdf$/, '') }); say(''); pendingFile = null; pdfBtn.textContent = 'Save PDF'; return; }
+      const data = { files:[file], title: file.name.replace(/\.pdf$/, '') };
+      if(opts.shareText) data.text = opts.shareText;
+      try { await navigator.share(data); say(''); pendingFile = null; pdfBtn.textContent = pdfLabel; return; }
       catch(e){
         if(e && e.name === 'AbortError'){ say(''); return; }
         // iPhone needs a fresh tap after the PDF is built
@@ -22266,8 +22769,8 @@ function renderPayrollPM(){
               ${isAdminUser?`<td class="muted">${escapeHtml(r.user.name)}</td>`:''}
               <td class="num">${fmtMoney(moneyValue(r.job.potVal))}</td>
               <td class="num">${fmtMoney(r.fee)}</td>
-              <td><span class="comm-status-pill ${statusCls}">${statusLabel}</span>${r.paidDate?`<div style="font-size:9px;color:var(--muted);margin-top:2px">Paid ${r.paidDate}${r.paidMethod?' · '+escapeHtml(r.paidMethod):''}</div>`:''}</td>
-              <td>${showPayBtn ? `<button class="comm-pay-btn" data-pm-pay="${r.job.id}"><i class="ti ti-cash"></i>Pay</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-pay-btn" data-pm-receipt="${r.job.id}" title="Print PM fee payment receipt" style="margin-right:4px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Receipt</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-unpay-btn" data-pm-unpay="${r.job.id}" title="Revert PM fee to unpaid"><i class="ti ti-arrow-back-up"></i>Undo</button>` : ''}</td>
+              <td><span class="comm-status-pill ${statusCls}">${statusLabel}</span>${r.paidDate?`<div style="font-size:9px;color:var(--muted);margin-top:2px">Paid ${r.paidDate}${r.paidMethod?' · '+escapeHtml(r.paidMethod):''}${paySplitCheck(r.paidNotes).checkNo?' · Check #'+escapeHtml(paySplitCheck(r.paidNotes).checkNo):''}</div>`:''}</td>
+              <td>${showPayBtn ? `<button class="comm-pay-btn" data-pm-pay="${r.job.id}"><i class="ti ti-cash"></i>Pay</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-pay-btn" data-pm-pay="${r.job.id}" title="Add or change the check number, date or method" style="margin-right:4px"><i class="ti ti-pencil"></i>${paySplitCheck(r.paidNotes).checkNo?'Edit':'Check #'}</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-pay-btn" data-pm-receipt="${r.job.id}" title="Print PM fee payment receipt" style="margin-right:4px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Receipt</button>` : ''}${(isAdminUser && r.feePaid) ? `<button class="comm-unpay-btn" data-pm-unpay="${r.job.id}" title="Revert PM fee to unpaid"><i class="ti ti-arrow-back-up"></i>Undo</button>` : ''}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -22305,6 +22808,36 @@ function renderPayrollPM(){
 }
 
 // PM Fee Pay modal — reuses the commission modal infrastructure but writes to job.pmFee* fields
+// Check # on a payment. It is kept at the front of the payment notes
+// ("Check #1042 · memo"), which is where receipts already look for it.
+const PAY_CHECK_RE = /^\s*che?c?k\.?\s*#?\s*([A-Za-z0-9-]+)\s*(?:·\s*)?/i;
+function payNotesWithCheck(checkNo, notes){
+  checkNo = String(checkNo||'').trim().replace(/^#/,''); notes = String(notes||'').trim();
+  return checkNo ? ('Check #' + checkNo + (notes ? ' · ' + notes : '')) : notes;
+}
+function paySplitCheck(notes){
+  notes = String(notes||''); const m = notes.match(PAY_CHECK_RE);
+  if(m) return { checkNo: m[1], notes: notes.slice(m[0].length).trim() };
+  const loose = notes.match(/^\s*#(\d{2,})\s*$/);            // older entries typed as just "#1042"
+  return loose ? { checkNo: loose[1], notes: '' } : { checkNo: '', notes };
+}
+// The Check # box only shows when the method is Check.
+function commPaidSyncCheckField(){
+  const w = document.getElementById('commPaidCheckWrap'); if(!w) return;
+  w.style.display = (document.getElementById('commPaidMethod').value === 'Check') ? '' : 'none';
+}
+function commPaidSetFields(o){
+  o = o || {};
+  document.getElementById('commPaidMethod').value = o.method || 'Check';
+  document.getElementById('commPaidCheckNo').value = o.checkNo || '';
+  document.getElementById('commPaidNotes').value = o.notes || '';
+  document.getElementById('commPaidSave').textContent = o.editing ? 'Save Payment' : 'Record Payment';
+  const t = document.getElementById('commPaidTitle'); if(t) t.textContent = o.title || 'Record Payment';
+  commPaidSyncCheckField();
+}
+document.getElementById('commPaidMethod')?.addEventListener('change', commPaidSyncCheckField);
+
+// Record a PM fee payment, or (when it is already paid) fix its date, method or check #.
 function openPmPaidModal(jobId){
   if(!isAdmin()){ toast('Only admins can record PM payments'); return; }
   const j = jobs.find(x => x.id === jobId);
@@ -22320,11 +22853,13 @@ function openPmPaidModal(jobId){
     <div style="margin-top:4px">PM Fee: <strong style="color:var(--brand-light)">${fmtMoney(fee)}</strong></div>
   `;
   document.getElementById('commPaidAmount').value = fee.toFixed(2);
-  document.getElementById('commPaidDate').value = new Date().toISOString().slice(0,10);
-  document.getElementById('commPaidMethod').value = 'Check';
-  document.getElementById('commPaidNotes').value = '';
+  const was = j.pmFeePaid ? paySplitCheck(j.pmFeePaidNotes) : null;
+  document.getElementById('commPaidDate').value = (was && j.pmFeePaidDate) || new Date().toISOString().slice(0,10);
+  commPaidSetFields(was ? { method: j.pmFeePaidMethod || 'Check', checkNo: was.checkNo, notes: was.notes, editing: true, title: 'PM Fee Payment' } : { title: 'Record PM Fee Payment' });
   document.getElementById('commPaidModalBg').style.display = 'flex';
+  if(was) setTimeout(()=>{ try{ document.getElementById('commPaidCheckNo').focus(); }catch(e){} }, 50);
 }
+window.openPmPaidModal = openPmPaidModal;
 
 // ── TAB 3: Subcontractor Payments ──
 // Built from expense lines tagged with a vendor. Each expense row tracks paid/unpaid.
@@ -22573,8 +23108,7 @@ function openSubPaidModal(jobId, expenseIdx){
   `;
   document.getElementById('commPaidAmount').value = amount.toFixed(2);
   document.getElementById('commPaidDate').value = new Date().toISOString().slice(0,10);
-  document.getElementById('commPaidMethod').value = 'Check';
-  document.getElementById('commPaidNotes').value = '';
+  commPaidSetFields();
   document.getElementById('commPaidModalBg').style.display = 'flex';
 }
 
@@ -22595,8 +23129,7 @@ function openCommPaidModal(jobId, userId){
   `;
   document.getElementById('commPaidAmount').value = remaining.toFixed(2);
   document.getElementById('commPaidDate').value = new Date().toISOString().slice(0,10);
-  document.getElementById('commPaidMethod').value = 'Check';
-  document.getElementById('commPaidNotes').value = '';
+  commPaidSetFields();
   document.getElementById('commPaidModalBg').style.display = 'flex';
 }
 
@@ -22669,7 +23202,8 @@ function saveCommPayment(){
   const amount = parseFloat(document.getElementById('commPaidAmount').value);
   const date   = document.getElementById('commPaidDate').value;
   const method = document.getElementById('commPaidMethod').value;
-  const notes  = document.getElementById('commPaidNotes').value.trim();
+  const checkNo = method === 'Check' ? document.getElementById('commPaidCheckNo').value.trim().replace(/^#/,'') : '';
+  const notes  = payNotesWithCheck(checkNo, document.getElementById('commPaidNotes').value);
   if(!isFinite(amount) || amount <= 0){ toast('Enter a valid amount'); return; }
   if(!date){ toast('Enter a payment date'); return; }
   const j = jobs.find(x => x.id === jobId);
@@ -22678,6 +23212,7 @@ function saveCommPayment(){
   // Branch by sentinel type stored in userId field
   if(userId === '__PM__'){
     // PM Fee payment — store on the job's pmFee* fields
+    const wasPaid = !!j.pmFeePaid;
     j.pmFeePaid = true;
     j.pmFeePaidDate = date;
     j.pmFeePaidMethod = method;
@@ -22687,13 +23222,15 @@ function saveCommPayment(){
     syncPmExpense(j);
     if(typeof logActivity === 'function'){
       const pm = (window.TEAM || window.USERS || []).find(u => u.id === j.projectManager);
-      logActivity(j, 'pmfee', 'PM fee paid', `${pm?.name || 'PM'}: ${fmtMoney(amount)} · ${method}`);
+      logActivity(j, 'pmfee', wasPaid ? 'PM fee payment updated' : 'PM fee paid', `${pm?.name || 'PM'}: ${fmtMoney(amount)} · ${method}${checkNo ? ' · Check #' + checkNo : ''}`);
     }
     saveToStorage();
     closeCommPaidModal();
-    toast(`Recorded ${fmtMoney(amount)} PM fee payment`);
-    printPmFeeReceipt(jobId);
+    toast(wasPaid ? 'PM fee payment updated' : `Recorded ${fmtMoney(amount)} PM fee payment`);
+    if(!wasPaid) printPmFeeReceipt(jobId);
     renderPayrollPage();
+    // Opened from a job's expense list: refresh that list too.
+    try{ if(window.openJobId === jobId && typeof renderDetailPanel === 'function') renderDetailPanel(); }catch(e){}
     return;
   }
 
@@ -22708,7 +23245,7 @@ function saveCommPayment(){
     exp.paidNotes = notes;
     if(typeof logActivity === 'function'){
       const vendorName = exp.vendorName || (window.subcontractors||[]).find(s=>s.id===exp.vendor)?.name || 'Vendor';
-      logActivity(j, 'subpay', 'Sub payment', `${vendorName}: ${fmtMoney(amount)} · ${method}`);
+      logActivity(j, 'subpay', 'Sub payment', `${vendorName}: ${fmtMoney(amount)} · ${method}${checkNo ? ' · Check #' + checkNo : ''}`);
     }
     saveToStorage();
     closeCommPaidModal();
@@ -22722,13 +23259,14 @@ function saveCommPayment(){
   j.commissionPayouts.push({
     amount: amount.toFixed(2),
     date, method, notes,
+    ...(checkNo ? { checkNo } : {}),
     paidTo: userId,
     paidAt: new Date().toISOString(),
     paidBy: window.currentMember?.id || '',
   });
   if(typeof logActivity === 'function'){
     const user = (window.TEAM || window.USERS || []).find(u => u.id === userId);
-    logActivity(j, 'commission', 'Commission paid', `${user?.name || 'Salesman'}: ${fmtMoney(amount)} · ${method}`);
+    logActivity(j, 'commission', 'Commission paid', `${user?.name || 'Salesman'}: ${fmtMoney(amount)} · ${method}${checkNo ? ' · Check #' + checkNo : ''}`);
   }
   saveToStorage();
   closeCommPaidModal();
@@ -27246,74 +27784,218 @@ function jobFileIsImage(f){
 // ── PREVIEW ───────────────────────────────────────────────────────────────────
 // In-page overlay rather than a popup, so it can't be blocked. Works for PDFs
 // and images; anything else falls back to a download link.
+// One browser-history entry is held while a preview is open, so the phone's
+// back gesture / back button closes the preview instead of leaving the CRM.
+const __fpHist = { pushed:false, ignore:false };
+window.addEventListener('popstate', () => {
+  if(__fpHist.ignore){ __fpHist.ignore = false; return; }
+  if(!__fpHist.pushed) return;
+  __fpHist.pushed = false;
+  document.querySelectorAll('#filePreviewOverlay').forEach(o => { if(o.__fpClose) o.__fpClose(true); else o.remove(); });
+});
 async function previewStoredFile(f, title){
   if(!f){ toast('File not found'); return; }
   const esc = window.escapeHtml || (s=>String(s==null?'':s));
   const overlay = document.createElement('div');
   overlay.id = 'filePreviewOverlay';
-  document.getElementById('filePreviewOverlay')?.remove();
+  document.querySelectorAll('#filePreviewOverlay').forEach(o => { if(o.__fpClose) o.__fpClose(true); else o.remove(); });
   const phone = window.matchMedia && window.matchMedia('(max-width:760px)').matches;
   overlay.style.cssText = phone
     ? 'position:fixed;inset:0;background:#0A0D13;z-index:600;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom)'
     : 'position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:600;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px';
-  const btn = 'background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:8px 12px;border-radius:8px;text-decoration:none;white-space:nowrap';
+  const btn = 'height:40px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:13px;font-weight:600;font-family:inherit;padding:0 12px;border-radius:10px;text-decoration:none;white-space:nowrap;cursor:pointer';
+  const sq = btn + ';width:40px;padding:0;font-size:20px;line-height:1';
+  const ic = d => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const dlIcon = ic('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>');
+  const backBtn = `<button id="fpClose" type="button" aria-label="Back to CRM" style="${btn};padding:0 12px 0 8px">${ic('<polyline points="15 18 9 12 15 6"/>')}Back</button>`;
+  const xBtn = `<button id="fpClose" type="button" aria-label="Close" style="${sq}">×</button>`;
   overlay.innerHTML = `
-    <div style="width:${phone?'100%':'min(1000px,94vw)'};box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:${phone?'0 12px 8px':'0 0 8px'}">
+    <div style="width:${phone?'100%':'min(1000px,94vw)'};box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:${phone?'0 10px 8px':'0 0 8px'}">
+      ${phone ? backBtn : ''}
       <div style="flex:1;min-width:0;color:#fff;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title || f.name || 'File')}</div>
-      <a id="fpDl" href="#" download target="_blank" rel="noopener" style="${btn}">Download</a>
-      <button id="fpClose" aria-label="Close" style="width:40px;height:40px;flex:none;border-radius:12px;border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:20px;line-height:1">×</button>
+      <button id="fpZoomOut" type="button" aria-label="Zoom out" title="Zoom out" style="${sq};display:none" disabled>−</button>
+      <button id="fpZoomIn" type="button" aria-label="Zoom in" title="Zoom in" style="${sq};display:none">+</button>
+      <a id="fpDl" href="#" role="button" aria-label="Download" title="Download" style="${phone?sq:btn}">${dlIcon}${phone?'':'Download'}</a>
+      ${phone ? '' : xBtn}
     </div>
     <div id="fpBody" style="width:${phone?'100%':'min(1000px,94vw)'};${phone?'flex:1;min-height:0':'height:84vh;border-radius:8px'};background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center">
       <div style="color:#666;font-size:13px;font-family:sans-serif">Loading…</div>
     </div>`;
   document.body.appendChild(overlay);
-  const close = ()=>{ overlay.remove(); document.removeEventListener('keydown', onKey); };
+  let objUrl = null;
   const onKey = e => { if(e.key === 'Escape') close(); };
+  function close(fromPop){
+    if(!overlay.__fpClose) return;
+    overlay.__fpClose = null;
+    overlay.remove();
+    document.removeEventListener('keydown', onKey);
+    if(objUrl){ const u = objUrl; setTimeout(()=>URL.revokeObjectURL(u), 1000); }
+    // Give the history entry back unless another preview (‹ › nav) took over.
+    if(fromPop !== true) setTimeout(() => {
+      if(__fpHist.pushed && !document.getElementById('filePreviewOverlay')){
+        __fpHist.pushed = false; __fpHist.ignore = true;
+        try { history.back(); } catch(e){ __fpHist.ignore = false; }
+      }
+    }, 0);
+  }
+  overlay.__fpClose = close;
+  if(!__fpHist.pushed){ try { history.pushState({ fpv:1 }, ''); __fpHist.pushed = true; } catch(e){} }
   document.addEventListener('keydown', onKey);
-  overlay.querySelector('#fpClose').addEventListener('click', close);
+  overlay.querySelector('#fpClose').addEventListener('click', () => close());
   overlay.addEventListener('click', e=>{ if(e.target === overlay) close(); });
 
-  const url = await jobFileUrl(f);
   const body = overlay.querySelector('#fpBody');
+  const dl = overlay.querySelector('#fpDl');
+  const zIn = overlay.querySelector('#fpZoomIn'), zOut = overlay.querySelector('#fpZoomOut');
+
+  // ── Zoom: + / − buttons, pinch, and double-tap (or double-click) ──
+  const Z_MAX = 5;
+  let zoom = 1, applyZoom = null;
+  function setZoom(z, cx, cy){
+    if(!applyZoom) return;
+    z = Math.min(Z_MAX, Math.max(1, z));
+    if(Math.abs(z - zoom) < 0.001) return;
+    const r = body.getBoundingClientRect();
+    if(cx == null){ cx = r.width/2; cy = r.height/2; }
+    const fx = (body.scrollLeft + cx) / (body.scrollWidth || 1), fy = (body.scrollTop + cy) / (body.scrollHeight || 1);
+    zoom = z; applyZoom(z);
+    body.scrollLeft = fx * body.scrollWidth - cx;
+    body.scrollTop  = fy * body.scrollHeight - cy;
+    zOut.disabled = z <= 1.001; zIn.disabled = z >= Z_MAX - 0.001;
+    zOut.style.opacity = zOut.disabled ? '.4' : ''; zIn.style.opacity = zIn.disabled ? '.4' : '';
+  }
+  function enableZoom(fn){
+    applyZoom = fn;
+    zIn.style.display = zOut.style.display = 'inline-flex'; zOut.style.opacity = '.4';
+    body.style.touchAction = 'pan-x pan-y';
+    zIn.addEventListener('click', e => { e.stopPropagation(); setZoom(zoom * 1.5); });
+    zOut.addEventListener('click', e => { e.stopPropagation(); setZoom(zoom / 1.5); });
+    const rel = (x, y) => { const r = body.getBoundingClientRect(); return [x - r.left, y - r.top]; };
+    const toggle = (x, y) => { const p = rel(x, y); setZoom(zoom > 1.05 ? 1 : 2.5, p[0], p[1]); };
+    let pinch = null, lastTap = 0, moved = false, lastToggle = 0;
+    const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    body.addEventListener('touchstart', e => {
+      moved = false;
+      if(e.touches.length === 2) pinch = { d: dist(e.touches) || 1, z: zoom };
+    }, { passive:true });
+    body.addEventListener('touchmove', e => {
+      moved = true;
+      if(pinch && e.touches.length === 2){
+        e.preventDefault();
+        const p = rel((e.touches[0].clientX + e.touches[1].clientX)/2, (e.touches[0].clientY + e.touches[1].clientY)/2);
+        setZoom(pinch.z * dist(e.touches) / pinch.d, p[0], p[1]);
+      }
+    }, { passive:false });
+    body.addEventListener('touchend', e => {
+      if(pinch){ if(e.touches.length < 2) pinch = null; lastTap = 0; return; }
+      if(moved || e.touches.length) return;
+      const now = Date.now(), t = e.changedTouches[0];
+      if(now - lastTap < 320){ lastTap = 0; lastToggle = now; e.preventDefault(); toggle(t.clientX, t.clientY); }
+      else lastTap = now;
+    });
+    body.addEventListener('dblclick', e => { if(Date.now() - lastToggle > 600) toggle(e.clientX, e.clientY); });
+    body.addEventListener('wheel', e => {
+      if(!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault(); const p = rel(e.clientX, e.clientY);
+      setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1/1.15), p[0], p[1]);
+    }, { passive:false });
+  }
+
+  const url = await jobFileUrl(f);
+  if(!document.body.contains(overlay)) return;
   if(!url){
+    dl.style.display = 'none';
     body.innerHTML = '<div style="color:#c0392b;font-size:13px;font-family:sans-serif;padding:20px;text-align:center">This file could not be loaded.<br><span style="color:#777;font-size:11px">It may have been uploaded before cloud sync was enabled, or removed from storage.</span></div>';
     return;
   }
-  overlay.querySelector('#fpDl').href = url;
-  overlay.querySelector('#fpDl').setAttribute('download', f.name || 'file');
+  // Fetch once: the same copy is shown, zoomed and saved, so Download never
+  // has to open the file in another window (no way back on the phone app).
+  const blobP = fetch(url).then(r => { if(!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
+  blobP.catch(()=>{});
+  dl.addEventListener('click', async e => {
+    e.preventDefault(); e.stopPropagation();
+    if(dl.__busy) return; dl.__busy = true; dl.style.opacity = '.5';
+    const name = f.name || 'file';
+    try {
+      const blob = await blobP;
+      const saveLink = () => {
+        const u = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(u), 4000);
+      };
+      let shared = false;
+      if(phone && navigator.share && navigator.canShare){
+        // Phone: the share sheet offers Save Image / Save to Files and returns to the CRM.
+        const file = new File([blob], name, { type: blob.type || f.type || 'application/octet-stream' });
+        if(navigator.canShare({ files:[file] })){
+          try { await navigator.share({ files:[file] }); shared = true; }
+          catch(err){ if(err && err.name === 'AbortError') shared = true; }
+        }
+      }
+      if(!shared) saveLink();
+    } catch(err){
+      console.warn('preview download failed', err);
+      toast('Could not download this file');
+    }
+    dl.__busy = false; dl.style.opacity = '';
+  });
+
   if(jobFileIsPdf(f) && window.pdfjsLib){
     // Draw every page so all pages scroll on phones (a PDF in a frame shows page 1 only there).
     body.style.cssText += ';display:block;overflow:auto;-webkit-overflow-scrolling:touch;background:#3A3F4A';
     body.innerHTML = '<div style="color:#ddd;font-size:13px;font-family:sans-serif;padding:24px;text-align:center">Loading…</div>';
     try {
-      const buf = await (await fetch(url)).arrayBuffer();
+      const buf = await (await blobP).arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
       if(!document.body.contains(overlay)) return;
       body.innerHTML = '';
       const w = Math.max(280, body.clientWidth - (phone ? 0 : 24)), dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      const pages = [];
+      enableZoom(z => pages.forEach(c => { c.style.width = Math.round(w * z) + 'px'; }));
       for(let n = 1; n <= pdf.numPages; n++){
         const pg = await pdf.getPage(n);
         const base = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: (w / base.width) * dpr });
         const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
-        c.style.cssText = `display:block;width:${w}px;height:auto;margin:${phone ? '0 auto 6px' : '12px auto'};background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)`;
-        body.appendChild(c);
+        c.style.cssText = `display:block;width:${Math.round(w * zoom)}px;height:auto;margin:${phone ? '0 auto 6px' : '12px auto'};background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)`;
+        body.appendChild(c); pages.push(c);
         await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
         if(!document.body.contains(overlay)) return;
       }
       if(pdf.numPages > 1){ const t = document.createElement('div'); t.style.cssText = 'color:#ccc;font:12px sans-serif;text-align:center;padding:10px 0 16px'; t.textContent = pdf.numPages + ' pages'; body.appendChild(t); }
     } catch(e){
       console.warn('pdf preview failed', e);
+      if(!document.body.contains(overlay)) return;
+      applyZoom = null; zIn.style.display = zOut.style.display = 'none';
       body.style.cssText = body.style.cssText.replace('display:block', 'display:flex');
       body.innerHTML = `<iframe src="${url}#view=FitH" style="width:100%;height:100%;border:0"></iframe>`;
     }
   } else if(jobFileIsPdf(f)){
     body.innerHTML = `<iframe src="${url}#view=FitH" style="width:100%;height:100%;border:0"></iframe>`;
   } else if(jobFileIsImage(f)){
-    body.innerHTML = `<img src="${url}" style="max-width:100%;max-height:100%;object-fit:contain">`;
+    let src = url;
+    try { objUrl = URL.createObjectURL(await blobP); src = objUrl; } catch(e){}
+    if(!document.body.contains(overlay)){ if(objUrl) URL.revokeObjectURL(objUrl); return; }
+    // margin:auto centres the picture yet still lets every edge scroll into view once zoomed.
+    body.style.cssText += ';overflow:auto;-webkit-overflow-scrolling:touch;align-items:stretch;justify-content:flex-start;background:#111';
+    body.innerHTML = '';
+    const img = document.createElement('img');
+    img.alt = f.name || '';
+    img.style.cssText = 'display:block;flex:none;margin:auto;max-width:100%;max-height:100%;object-fit:contain';
+    img.addEventListener('load', () => {
+      if(!document.body.contains(overlay)) return;
+      const bw = img.clientWidth, bh = img.clientHeight;
+      if(!bw || !bh) return;
+      enableZoom(z => {
+        if(z <= 1.001){ img.style.maxWidth = '100%'; img.style.maxHeight = '100%'; img.style.width = ''; img.style.height = ''; }
+        else { img.style.maxWidth = 'none'; img.style.maxHeight = 'none'; img.style.width = Math.round(bw * z) + 'px'; img.style.height = Math.round(bh * z) + 'px'; }
+      });
+    }, { once:true });
+    img.src = src;
+    body.appendChild(img);
   } else {
     body.innerHTML = `<div style="text-align:center;font-family:sans-serif;padding:24px">
       <div style="font-size:13px;color:#333;margin-bottom:10px">No inline preview for this file type.</div>
-      <a href="${url}" target="_blank" rel="noopener" style="color:#1557A8;font-size:13px">Open ${esc(f.name||'file')}</a></div>`;
+      <div style="font-size:12px;color:#666">Use Download to save ${esc(f.name||'this file')}.</div></div>`;
   }
 }
 window.previewStoredFile = previewStoredFile;

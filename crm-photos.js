@@ -290,8 +290,10 @@
     if (!paths.length) return {};
     if (storage === 'r2') return await signR2(paths);
     const out = {};
-    const { data } = await sb().storage.from('job-files').createSignedUrls(paths, SB_LINK_TTL);
-    (data || []).forEach(s => { if (s && s.path && s.signedUrl) out[s.path] = s.signedUrl; });
+    for (let i = 0; i < paths.length; i += 500) { // Supabase rejects more than 1000 paths per request
+      const { data } = await sb().storage.from('job-files').createSignedUrls(paths.slice(i, i + 500), SB_LINK_TTL);
+      (data || []).forEach(s => { if (s && s.path && s.signedUrl) out[s.path] = s.signedUrl; });
+    }
     return out;
   }
 
@@ -423,6 +425,9 @@
         const blobs = await makeBlobs(img, img.width, img.height, null);
         if (img.close) img.close();
         await enqueue(job, section, blobs, { name: photoFileName(job, section, new Date(), ++_seq), takenAt: when.toISOString(), takenBy });
+        // Shrinking a full-size photo ties up the screen for a moment; give it a
+        // breather before the next one so taps and scrolling get through.
+        await new Promise(r => setTimeout(r, 30));
       } catch (e) { console.warn('[photos] could not read file', e); say(`Skipped ${f.name}: ${e.message || e}`); }
     }
     await processQueue();
