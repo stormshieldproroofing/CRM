@@ -52,8 +52,8 @@ test('contractFields maps the form to the PDF field names', () => {
   const f = ct.contractFields({
     customer: ' Huy Nguyen ', street: '10439 Acacia Forest Trl', contractDate: '2026-09-26', buildDate: '',
     rcv: '14,213.93', netClaim: '', addl: ['Project manager on site', '', '', '', '', '', '', '', 'ninth'],
-    checks: { shingles_tamko_3: true, colors_10: true, warranty_lifetime: false, not_a_field: true },
-    qty: { vent_ridge_lf: '42', shingles_other: '' }
+    checks: { shingles_tamko_3: true, color_weathered_wood: true, war_work_lifetime: false, not_a_field: true },
+    qty: { vent_ridge_lf: '42', shingles_other: '', ridge_other: 'GAF Seal-A-Ridge' }
   });
   assert.strictEqual(f.customer, 'Huy Nguyen');
   assert.strictEqual(f.contract_date, '09/26/2026');
@@ -63,11 +63,12 @@ test('contractFields maps the form to the PDF field names', () => {
   assert.strictEqual(f.addl_1, 'Project manager on site');
   assert.strictEqual(f.addl_9, undefined);
   assert.strictEqual(f.shingles_tamko_3, true);
-  assert.strictEqual(f.colors_10, true);
-  assert.strictEqual(f.warranty_lifetime, undefined);
+  assert.strictEqual(f.color_weathered_wood, true);
+  assert.strictEqual(f.war_work_lifetime, undefined);
   assert.strictEqual(f.not_a_field, undefined);
   assert.strictEqual(f.vent_ridge_lf, '42');
   assert.strictEqual(f.shingles_other, undefined);
+  assert.strictEqual(f.ridge_other, 'GAF Seal-A-Ridge', 'other-brand line');
 });
 
 test('missingForSigning only blocks on the customer and the street', () => {
@@ -77,18 +78,48 @@ test('missingForSigning only blocks on the customer and the street', () => {
 
 test('sectionMissing badges', () => {
   const m = ct.sectionMissing({ customer: 'A', street: '1 Main', citystatezip: '', cell: '', rcv: '',
-    checks: { shingles_tamko_6: true, colors_10: true, warranty_lifetime: true }, qty: {} });
+    checks: { oc_sh_duration: true, color_other_cb: true, war_work_lifetime: true }, qty: {} });
   assert.deepStrictEqual(m.customer, ['citystatezip', 'cell']);
-  assert.deepStrictEqual(m.specs, ['shingles_other']);
+  assert.deepStrictEqual(m.specs, ['color_other']);
   assert.deepStrictEqual(m.payment, ['rcv']);
-  const ok = ct.sectionMissing({ customer: 'A', street: 'S', citystatezip: 'C', cell: '1', rcv: '5', checks: { shingles_tamko_3: true, colors_1: true, warranty_standard: true } });
+  const ok = ct.sectionMissing({ customer: 'A', street: 'S', citystatezip: 'C', cell: '1', rcv: '5', checks: { shingles_tamko_3: true, color_onyx_black: true, war_mfr_standard: true } });
   assert.deepStrictEqual(ok, { customer: [], specs: [], payment: [] });
+  // a shingle written on the Other brand line counts as the shingle
+  const other = ct.sectionMissing({ customer: 'A', street: 'S', citystatezip: 'C', cell: '1', rcv: '5', checks: { color_teak: true, war_impact_4: true }, qty: { shingles_other: 'GAF Timberline HDZ' } });
+  assert.deepStrictEqual(other.specs, []);
 });
 
 test('specSummary reads the chosen shingle and color', () => {
-  assert.strictEqual(ct.specSummary({ checks: { shingles_tamko_1: true, shingles_tamko_3: true, colors_10: true } }), 'Tamko Titan XT · Weathered Wood');
-  assert.strictEqual(ct.specSummary({ checks: { shingles_certainteed_2: true, colors_11: true }, qty: { color_other: 'Driftwood' } }), 'CertainTeed Landmark · Driftwood');
+  assert.strictEqual(ct.specSummary({ checks: { shingles_tamko_3: true, color_weathered_wood: true } }), 'TAMKO Titan XT · Weathered Wood');
+  assert.strictEqual(ct.specSummary({ checks: { shingles_certainteed_2: true, color_other_cb: true }, qty: { color_other: 'Driftwood' } }), 'CertainTeed Landmark · Driftwood');
+  assert.strictEqual(ct.specSummary({ checks: { oc_sh_duration_storm: true, oc_iw_other: true, color_onyx_black: true } }), 'Owens Corning Duration STORM · Onyx Black');
+  assert.strictEqual(ct.specSummary({ qty: { shingles_other: 'GAF Timberline HDZ' } }), 'GAF Timberline HDZ');
   assert.strictEqual(ct.specSummary({}), '');
+});
+
+test('the CRM and the PDF template agree on every field name', () => {
+  const pdf = require('./tools/contract-template/fields.json');   // written by build_contract_pdf.py
+  assert.deepStrictEqual(ct.CHECK_KEYS.slice().sort(), pdf.check, 'checkboxes');
+  const text = Object.values(ct.TEXT_FIELDS).concat(Object.values(ct.DATE_FIELDS), ct.QTY_KEYS, ct.OTHER_BRAND.map(x => x[0]),
+    [1, 2, 3, 4, 5, 6, 7, 8].map(n => 'addl_' + n), ['initials_supplements', 'initials_terms', 'sig_homeowner', 'homeowner_date', 'sig_rep', 'rep_date']);
+  assert.deepStrictEqual(text.sort(), pdf.text, 'text boxes');
+  // every brand has every part of the roof system
+  ct.BRANDS.forEach(b => ct.PARTS.forEach(p => assert.ok(ct.GROUPS[p[0] + '_' + b[0]].length, p[0] + '_' + b[0])));
+});
+
+test('answers saved on the older form carry over where a box still means the same thing', () => {
+  const j = { contract: { checks: { shingles_tamko_3: true, start_strip_1: true, colors_10: true, colors_3: true, drip_edge_1: true,
+    warranty_3star: true, warranty_lifetime: true, warranty_class3: true }, qty: { shingles_other: 'GAF', vent_ridge_lf: '40' } } };
+  const f = ct.contractFields(ct.ensureContract(j));
+  ['shingles_tamko_3', 'start_strip_1', 'color_weathered_wood', 'drip_edge_existing', 'war_mfr_20', 'war_work_lifetime', 'war_impact_3', 'war_wind_160', 'war_algae_10']
+    .forEach(k => assert.strictEqual(f[k], true, k));
+  assert.strictEqual(f.shingles_other, 'GAF');
+  assert.strictEqual(f.vent_ridge_lf, '40');
+  assert.strictEqual(f.colors_3, undefined, 'an old colour pair has no single match');
+  assert.strictEqual(f.warranty_3star, undefined);
+  // a box the rep has since unticked is not ticked again
+  const k = { contract: { checks: { warranty_lifetime: true, war_work_lifetime: false } } };
+  assert.strictEqual(ct.contractFields(ct.ensureContract(k)).war_work_lifetime, undefined);
 });
 
 test('splitAddress', () => {
@@ -109,6 +140,13 @@ test('scan: two labels across one line each get their own amount', () => {
 test('scan: labels first, amounts after, pair up in order', () => {
   const r = ct.parseContractAmounts('RCV total charge ($)\nNet claim amount due ($)\n$18,400.00\n$12,900.00\nDeductible amount due ($)\nDepreciation amount due ($)\n2,500\n3,000');
   assert.deepStrictEqual(r, { rcv: 18400, netClaim: 12900, deductible: 2500, depreciation: 3000 });
+});
+test('scan: the 12/2026 form — RCV on top, the three amounts under it', () => {
+  const r = ct.parseContractAmounts('PAYMENT SCHEDULE Make checks payable to: StormShield Pro Roofing\nReplacement Cost Value (RCV) $ 18,400.00\nNet claim amount due $ 12,900\nDeductible amount due $ 2,500\nDepreciation amount due $ 3,000\nReview Rebate All reviews have been submitted');
+  assert.deepStrictEqual(r, { rcv: 18400, netClaim: 12900, deductible: 2500, depreciation: 3000 });
+  // the Texas deductible notice on page 2 is a sentence, not an amount
+  const n = ct.parseContractAmounts('NOTICE REQUIRED BY TEXAS LAW\nfail to pay, or assist the insured person\'s failure to pay, the applicable insurance\ndeductible.\nCustomer initials\nPage 2 of 2');
+  assert.strictEqual(n.deductible, null);
 });
 test('scan: label on one line, amount on the next', () => {
   const r = ct.parseContractAmounts('Deductible\n$1,000\nRCV\n22500');

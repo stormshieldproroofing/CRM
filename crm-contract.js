@@ -9,7 +9,8 @@
    Data (all inside the job's contract JSON, which Supabase already stores):
      j.contract             customer, street, citystatezip, email, cell, rep, contractDate,
                             buildDate, rcv, netClaim, deductible, depreciation, addl[8],
-                            checks{key:bool}, qty{key:text}  (same keys the old form used)
+                            checks{key:bool}, qty{key:text}  (keys = the PDF's field names; boxes the
+                            old form already had keep their old keys)
      j.contract.sign        { status:'draft'|'signed', signed:{…}, history, restartedAt }
      j.signedContractFiles  signed PDFs / paper scans (job_files kind 'signed_contract')
 
@@ -19,40 +20,69 @@
   'use strict';
 
   const TEMPLATE_URL = 'StormShield_Contract.pdf';
-  const CONTRACT_VERSION = 'SSPR Contract Confirmation · ver. 11/2026';
+  const CONTRACT_VERSION = 'SSPR Contract Confirmation · ver. 12/2026';
 
   // Plain text answers (CRM key → PDF field)
   const TEXT_FIELDS = { customer: 'customer', street: 'street', citystatezip: 'citystatezip', email: 'email', cell: 'cell', rep: 'rep',
     rcv: 'rcv', netClaim: 'net_claim', deductible: 'deductible', depreciation: 'depreciation' };
   const DATE_FIELDS = { contractDate: 'contract_date', buildDate: 'build_date' };
   // Qty / "other" boxes next to a checkbox (same name in the CRM and the PDF)
-  const QTY_KEYS = ['vent_ridge_lf', 'vent_power_qty', 'vent_solar_qty', 'vent_static_qty', 'vent_turbine_qty', 'vent_color_qty',
+  const QTY_KEYS = ['vent_ridge_lf', 'vent_power_qty', 'vent_solar_qty', 'vent_static_qty', 'vent_turbine_qty',
     'plumbing_3in1_qty', 'plumbing_1_5_lead_qty', 'plumbing_2_lead_qty', 'plumbing_3_lead_qty',
-    'shingles_other', 'color_other', 'start_strip_other', 'underlayment_other', 'ridge_other', 'valley_other', 'drip_edge_size', 'decking_other'];
-  // Every checkbox, grouped the way the form shows them: [key, label, otherKey?]
+    'ct_iw_other_txt', 'tk_iw_other_txt', 'oc_iw_other_txt', 'color_other', 'valley_other', 'decking_other'];
+  // "Other brand" write-in lines (no checkbox). Held in qty{} like the boxes above.
+  const OTHER_BRAND = [['shingles_other', 'Shingles'], ['start_strip_other', 'Starter'], ['underlayment_other', 'Underlayment'],
+    ['icewater_other', 'Ice & water'], ['ridge_other', 'Hip & ridge']];
+  const COLOR_NAMES = ['Onyx Black', 'Estate Gray', 'Driftwood', 'Brownwood', 'Teak', 'Desert Tan', 'Antique Silver', 'Peppercorn', 'Williamsburg Gray', 'Midnight Plum',
+    'Weathered Wood', 'Moire Black', 'Georgetown Gray', 'Burnt Sienna', 'Cobblestone Gray', 'Colonial Slate', 'Heather Blend',
+    'Rustic Black', 'Rustic Hickory', 'Oxford Grey', 'Thunderstorm', 'Rustic Brown', 'Natural Timber', 'Black Walnut'];
+  const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  // Every checkbox, grouped the way the form shows them: [key, label, otherKey?, unit?]
   const GROUPS = {
-    shingles_certainteed: [['shingles_certainteed_1', 'CertainTeed'], ['shingles_certainteed_2', 'Landmark'], ['shingles_certainteed_3', 'Landmark Pro'],
+    shingles_certainteed: [['shingles_certainteed_2', 'Landmark'], ['shingles_certainteed_3', 'Landmark Pro'],
       ['shingles_certainteed_4', 'Landmark Climate Flex'], ['shingles_certainteed_5', 'Presidential Shake'], ['shingles_certainteed_6', 'Presidential Shake TL'],
       ['shingles_certainteed_7', 'Carriage House'], ['shingles_certainteed_8', 'Belmont'], ['shingles_certainteed_9', 'Grand Manor'], ['shingles_certainteed_10', 'Solaris']],
-    shingles_tamko: [['shingles_tamko_1', 'Tamko'], ['shingles_tamko_2', 'Heritage'], ['shingles_tamko_3', 'Titan XT'], ['shingles_tamko_4', 'StormFighter FLEX'],
-      ['shingles_tamko_5', 'HailGuard'], ['shingles_tamko_6', 'Other', 'shingles_other']],
-    colors: [['colors_1', 'Burnt Sienna / Rustic Hickory'], ['colors_2', 'Georgetown / Oxford Gray'], ['colors_3', 'Cobblestone Gray / Antique Slate'],
-      ['colors_4', 'Thunderstorm Gray'], ['colors_5', 'Espresso / Black Walnut'], ['colors_6', 'Heather Blend / Natural Timber'], ['colors_7', 'Moire Black / Rustic Black'],
-      ['colors_8', 'Silver Birch / Old English Pewter'], ['colors_9', 'Resawn Shake / Rustic Cedar'], ['colors_10', 'Weathered Wood'], ['colors_11', 'Other', 'color_other']],
-    start_strip: [['start_strip_1', 'Swift Start'], ['start_strip_2', 'Tamko Starter Strip'], ['start_strip_3', 'Other', 'start_strip_other']],
-    underlayment: [['underlayment_1', 'Roof Runner'], ['underlayment_2', 'Synthetic'], ['underlayment_3', 'Radiant Barrier'], ['underlayment_4', 'Other', 'underlayment_other']],
-    ridge: [['ridge_1', 'Shadow Ridge'], ['ridge_2', 'Cedar Crest'], ['ridge_3', 'Tamko Heritage'], ['ridge_4', 'Tamko Heritage Designer'], ['ridge_5', 'Tamko Proline'], ['ridge_6', 'Other', 'ridge_other']],
-    valley: [['valley_1', 'Ice & Water Shield'], ['valley_2', '"W" Metal'], ['valley_3', 'Valley Metal'], ['valley_4', 'Other', 'valley_other']],
-    drip_edge: [['drip_edge_1', 'Use existing'], ['drip_edge_2', 'Pre-finished edge', 'drip_edge_size']],
+    starter_certainteed: [['start_strip_1', 'SwiftStart'], ['ct_st_high_performance', 'High-Performance Starter'], ['ct_st_presidential', 'Presidential Starter']],
+    underlayment_certainteed: [['underlayment_1', 'RoofRunner'], ['ct_ul_diamonddeck', 'DiamondDeck'], ['underlayment_2', 'Synthetic']],
+    icewater_certainteed: [['ct_iw_winterguard', 'WinterGuard'], ['ct_iw_other', 'Other', 'ct_iw_other_txt']],
+    ridge_certainteed: [['ridge_1', 'Shadow Ridge'], ['ridge_2', 'Cedar Crest'], ['ct_hr_mountain_ridge', 'Mountain Ridge']],
+    shingles_tamko: [['shingles_tamko_2', 'Heritage'], ['shingles_tamko_3', 'Titan XT'], ['shingles_tamko_4', 'StormFighter FLEX'], ['shingles_tamko_5', 'HailGuard']],
+    starter_tamko: [['start_strip_2', 'TAMKO Shingle Starter']],
+    underlayment_tamko: [['tk_ul_synthetic_guard', 'Synthetic Guard'], ['tk_ul_synthetic', 'Synthetic'], ['tk_ul_synthetic_guard_plus', 'Synthetic Guard Plus']],
+    icewater_tamko: [['tk_iw_moisture_guard', 'Moisture Guard'], ['tk_iw_other', 'Other', 'tk_iw_other_txt']],
+    ridge_tamko: [['ridge_3', 'Heritage'], ['ridge_5', 'Proline'], ['ridge_4', 'Heritage Designer']],
+    shingles_owenscorning: [['oc_sh_oakridge', 'Oakridge'], ['oc_sh_duration', 'Duration'], ['oc_sh_duration_designer', 'Duration Designer'],
+      ['oc_sh_duration_storm', 'Duration STORM'], ['oc_sh_duration_flex', 'Duration FLEX']],
+    starter_owenscorning: [['oc_st_starter_strip_plus', 'Starter Strip Plus']],
+    underlayment_owenscorning: [['oc_ul_proarmor', 'ProArmor'], ['oc_ul_deckdefense', 'DeckDefense'], ['oc_ul_rhinoroof_u20', 'RhinoRoof U20'], ['oc_ul_synthetic', 'Synthetic']],
+    icewater_owenscorning: [['oc_iw_weatherlock', 'WeatherLock'], ['oc_iw_other', 'Other', 'oc_iw_other_txt']],
+    ridge_owenscorning: [['oc_hr_proedge', 'ProEdge'], ['oc_hr_rizeridge', 'RIZERidge'], ['oc_hr_decoridge', 'DecoRidge'], ['oc_hr_duraridge', 'DuraRidge'], ['oc_hr_impactridge', 'ImpactRidge']],
+    colors: COLOR_NAMES.map(n => ['color_' + slug(n), n]).concat([['color_other_cb', 'Other', 'color_other']]),
+    drip_edge: [['drip_edge_existing', 'Existing'], ['drip_edge_2x2', '2"x2"'], ['drip_edge_4x2', '4"x2"']],
     drip_color: [['de_color_black', 'Black'], ['de_color_white', 'White'], ['de_color_brown', 'Brown'], ['de_color_almond', 'Almond'], ['de_color_bronze', 'Bronze'], ['de_color_gray', 'Gray'], ['de_color_tan', 'Tan']],
-    ventilation: [['vent_left_1', 'Ridge vent', 'vent_ridge_lf', 'LF'], ['vent_left_2', 'Power vents', 'vent_power_qty', 'Qty'], ['vent_left_3', 'Solar vents', 'vent_solar_qty', 'Qty'],
-      ['vent_right_1', 'Static vents', 'vent_static_qty', 'Qty'], ['vent_right_2', 'Turbines', 'vent_turbine_qty', 'Qty'], ['vent_right_3', 'Vent color', 'vent_color_qty', 'Color']],
-    plumbing: [['plumbing_1', '3-in-1', 'plumbing_3in1_qty', 'Qty'], ['plumbing_2', '1-1/2" lead', 'plumbing_1_5_lead_qty', 'Qty'], ['plumbing_3', '2" lead', 'plumbing_2_lead_qty', 'Qty'], ['plumbing_4', '3" lead', 'plumbing_3_lead_qty', 'Qty']],
+    valley: [['valley_1', 'Ice & Water Shield'], ['valley_2', '"W" Metal'], ['valley_3', 'Valley Metal'], ['valley_4', 'Other', 'valley_other']],
     decking: [['decking_1', 'OSB'], ['decking_2', 'Plywood'], ['decking_3', 'Radiant Barrier'], ['decking_4', 'Other', 'decking_other']],
-    warranty: [['warranty_standard', 'Standard'], ['warranty_3star', '3-Star (20-yr non-prorated)'], ['warranty_4star', '4-Star (50-yr non-prorated)'], ['warranty_5star', '5-Star'],
-      ['warranty_lifetime', 'Lifetime Workmanship'], ['warranty_class3', 'Class 3 Impact + 160 mph wind + 10-yr algae']],
+    ventilation: [['vent_left_1', 'Ridge vent', 'vent_ridge_lf', 'LF'], ['vent_right_1', 'Static vents', 'vent_static_qty', 'Qty'], ['vent_left_2', 'Power vents', 'vent_power_qty', 'Qty'],
+      ['vent_right_2', 'Turbines', 'vent_turbine_qty', 'Qty'], ['vent_left_3', 'Solar vents', 'vent_solar_qty', 'Qty']],
+    plumbing: [['plumbing_1', '3-in-1', 'plumbing_3in1_qty', 'Qty'], ['plumbing_2', '1-1/2" lead', 'plumbing_1_5_lead_qty', 'Qty'], ['plumbing_3', '2" lead', 'plumbing_2_lead_qty', 'Qty'], ['plumbing_4', '3" lead', 'plumbing_3_lead_qty', 'Qty']],
+    flashing: [['flash_step', 'Step flashing'], ['flash_counter', 'Counter flashing'], ['flash_chimney', 'Chimney'], ['flash_skylight', 'Skylight']],
+    gas_vent: [['gas_vent_base', 'Gas vent base'], ['gas_storm_collar', 'Storm collar'], ['gas_rain_cap', 'Rain cap'], ['gas_4way_pipe_jack', '4-way vent / pipe jack']],
+    warranty_mfr: [['war_mfr_standard', 'Standard (10-Year)'], ['war_mfr_20', '20-Year Non-Prorated'], ['war_mfr_50', '50-Year Non-Prorated']],
+    warranty_work: [['war_work_3', '3 Year'], ['war_work_5', '5 Year'], ['war_work_10', '10 Year'], ['war_work_lifetime', 'Lifetime']],
+    warranty_wind: [['war_wind_110', '110 mph'], ['war_wind_130', '130 mph'], ['war_wind_160', '160 mph']],
+    warranty_impact: [['war_impact_3', 'Class 3'], ['war_impact_4', 'Class 4']],
+    warranty_algae: [['war_algae_10', '10 Year'], ['war_algae_15', '15 Year'], ['war_algae_25', '25 Year']],
     review: [['review_submitted', 'All reviews have been submitted']]
   };
+  // The roof system, one brand at a time: [id, name, { part: group }]
+  const PARTS = [['shingles', 'Shingles'], ['starter', 'Starter'], ['underlayment', 'Underlayment'], ['icewater', 'Ice & water'], ['ridge', 'Hip & ridge']];
+  const BRANDS = [['owenscorning', 'Owens Corning'], ['certainteed', 'CertainTeed'], ['tamko', 'TAMKO']];
+  const WARRANTY = [['warranty_mfr', 'Manufacturer'], ['warranty_work', 'Workmanship'], ['warranty_wind', 'Wind rating'], ['warranty_impact', 'Impact'], ['warranty_algae', 'Algae']];
+  // Boxes from the contract before 12/2026 that changed name: old key → the new box(es) it means.
+  // (Old colour pairs, the 5-Star warranty and the pre-finished drip edge size have no single match.)
+  const LEGACY_CHECKS = { colors_10: ['color_weathered_wood'], colors_11: ['color_other_cb'], drip_edge_1: ['drip_edge_existing'],
+    warranty_standard: ['war_mfr_standard'], warranty_3star: ['war_mfr_20'], warranty_4star: ['war_mfr_50'], warranty_lifetime: ['war_work_lifetime'],
+    warranty_class3: ['war_impact_3', 'war_wind_160', 'war_algae_10'] };
   const CHECK_KEYS = [].concat(...Object.values(GROUPS)).map(x => x[0]);
   const DEFAULT_ADDL = ['Project manager on site', 'Protect landscaping + A/C unit', 'Tear-off, haul away, and disposal of all roofing debris.', 'Clean up + 3x magnetic sweeping', '', '', '', ''];
 
@@ -91,6 +121,8 @@
     if (!c.sign || typeof c.sign !== 'object') c.sign = { status: 'draft', signed: null };
     if (!c.sign.status) c.sign.status = c.sign.signed ? 'signed' : 'draft';
     if (!Array.isArray(j.signedContractFiles)) j.signedContractFiles = [];
+    // answers saved on the older form carry over to the boxes that replaced them
+    Object.keys(LEGACY_CHECKS).forEach(old => { if (c.checks[old] === true) LEGACY_CHECKS[old].forEach(k => { if (c.checks[k] === undefined) c.checks[k] = true; }); });
     return c;
   }
   function prefillFromJob(j) {
@@ -116,7 +148,7 @@
     Object.keys(DATE_FIELDS).forEach(k => { if (!isBlank(c[k])) f[DATE_FIELDS[k]] = fmtLooseDate(c[k]); });
     (c.addl || []).forEach((v, i) => { if (i < 8 && !isBlank(v)) f['addl_' + (i + 1)] = String(v).trim(); });
     const q = c.qty || {};
-    QTY_KEYS.forEach(k => { if (!isBlank(q[k])) f[k] = String(q[k]).trim(); });
+    QTY_KEYS.concat(OTHER_BRAND.map(x => x[0])).forEach(k => { if (!isBlank(q[k])) f[k] = String(q[k]).trim(); });
     const ck = c.checks || {};
     CHECK_KEYS.forEach(k => { if (ck[k] === true) f[k] = true; });
     return f;
@@ -140,23 +172,21 @@
       specs: [],
       payment: isBlank(c.rcv) ? ['rcv'] : []
     };
-    if (!any(GROUPS.shingles_certainteed.concat(GROUPS.shingles_tamko).map(x => x[0]))) out.specs.push('shingles');
+    if (!any(BRANDS.reduce((a, b) => a.concat(GROUPS['shingles_' + b[0]]), []).map(x => x[0])) && isBlank(q.shingles_other)) out.specs.push('shingles');
     if (!any(GROUPS.colors.map(x => x[0]))) out.specs.push('color');
-    if (!any(GROUPS.warranty.map(x => x[0]))) out.specs.push('warranty');
-    if (ck.shingles_tamko_6 && isBlank(q.shingles_other)) out.specs.push('shingles_other');
-    if (ck.colors_11 && isBlank(q.color_other)) out.specs.push('color_other');
+    if (!any(WARRANTY.reduce((a, w) => a.concat(GROUPS[w[0]]), []).map(x => x[0]))) out.specs.push('warranty');
+    if (ck.color_other_cb && isBlank(q.color_other)) out.specs.push('color_other');
     return out;
   }
-  // "Tamko Titan XT · Weathered Wood" for the status card
+  // "Owens Corning Duration · Onyx Black" for the status card
   function specSummary(c) {
     c = c || {};
     const ck = c.checks || {}, q = c.qty || {};
-    const pick = (keys, otherKey) => keys.filter(x => ck[x[0]] === true && x[0] !== otherKey).map(x => x[1]);
-    const sh = pick(GROUPS.shingles_tamko, 'shingles_tamko_6').filter(x => x !== 'Tamko').map(x => 'Tamko ' + x)
-      .concat(pick(GROUPS.shingles_certainteed, 'shingles_certainteed_1').map(x => 'CertainTeed ' + x));
-    if (ck.shingles_tamko_6 && !isBlank(q.shingles_other)) sh.push(String(q.shingles_other).trim());
-    const col = pick(GROUPS.colors, 'colors_11');
-    if (ck.colors_11 && !isBlank(q.color_other)) col.push(String(q.color_other).trim());
+    const pick = keys => keys.filter(x => ck[x[0]] === true && !x[2]).map(x => x[1]);
+    const sh = BRANDS.reduce((a, b) => a.concat(pick(GROUPS['shingles_' + b[0]]).map(x => b[1] + ' ' + x)), []);
+    if (!isBlank(q.shingles_other)) sh.push(String(q.shingles_other).trim());
+    const col = pick(GROUPS.colors);
+    if (ck.color_other_cb && !isBlank(q.color_other)) col.push(String(q.color_other).trim());
     return sh.concat(col).join(' · ');
   }
 
@@ -213,7 +243,7 @@
   // 18400 → "18400", 2500.5 → "2500.50" (how the job's money boxes hold a number)
   const amountText = v => v == null ? '' : (v % 1 ? v.toFixed(2) : String(v));
 
-  const api = { parseContractAmounts, amountText, TEMPLATE_URL, CONTRACT_VERSION, TEXT_FIELDS, DATE_FIELDS, QTY_KEYS, GROUPS, CHECK_KEYS, DEFAULT_ADDL,
+  const api = { parseContractAmounts, amountText, TEMPLATE_URL, CONTRACT_VERSION, TEXT_FIELDS, DATE_FIELDS, QTY_KEYS, OTHER_BRAND, GROUPS, BRANDS, PARTS, WARRANTY, CHECK_KEYS, DEFAULT_ADDL,
     splitAddress, fmtLooseDate, ensureContract, prefillFromJob, contractFields, missingForSigning, sectionMissing, specSummary };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   root.crmContract = api;
@@ -616,7 +646,17 @@
 .ct-other{display:inline-flex;align-items:center;gap:6px}
 .ct-other input{width:130px;background:#1E253A;border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12.5px;font-family:inherit;min-height:32px}
 .ct-other input:disabled{opacity:.7}
+.ct-br{border:1px solid var(--border);border-radius:10px;margin:0 0 8px;padding:0 12px}
+.ct-br[open]{padding-bottom:12px}
+.ct-br summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;cursor:pointer;font-size:13.5px;font-weight:700;color:var(--text);list-style:none}
+.ct-br summary::-webkit-details-marker{display:none}
+.ct-br summary span::before{content:'';display:inline-block;width:6px;height:6px;margin:0 9px 2px 1px;border-right:2px solid #8B94A7;border-bottom:2px solid #8B94A7;transform:rotate(-45deg);transition:transform .15s}
+.ct-br[open] summary span::before{transform:rotate(45deg)}
+.ct-br summary small{font-size:12px;font-weight:600;color:#8FB4FF}
+.ct-br summary:focus-visible{outline:2px solid #5B93FF;outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){.ct-br summary span::before{transition:none}}
 .ct-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.ct-two>div:not(:empty){margin-top:12px}
 .ct-addl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
 .ct-addl .pk-fld input{padding:7px 9px;font-size:13px}
 .ct-pay .pk-fld input{text-align:right;font-variant-numeric:tabular-nums}
@@ -677,6 +717,12 @@
     const items = keys => keys.map(x => `<div class="pk-item"><label><input type="checkbox" data-ctcb="${x[0]}" ${c.checks[x[0]] === true ? 'checked' : ''} ${dis}>${esc(x[1])}</label>${x[2]
       ? `<input type="text" aria-label="${esc(x[1])} ${esc(x[3] || 'details')}" placeholder="${esc(x[3] || '')}" data-ctq="${x[2]}" value="${qv(x[2])}" ${dis}>` : ''}</div>`).join('');
 
+    // how many boxes are picked under a brand, for the line on its (collapsible) heading
+    const brandCount = b => PARTS.reduce((n, pt) => n + GROUPS[pt[0] + '_' + b].filter(x => c.checks[x[0]] === true).length, 0);
+    const brandNote = b => { const n = brandCount(b); return n ? n + ' picked' : ''; };
+    const otherCount = () => OTHER_BRAND.filter(x => !isBlank(c.qty[x[0]])).length;
+    const anyBrand = BRANDS.some(b => brandCount(b[0])) || otherCount() > 0;
+
     const formHtml = `
       <div class="pk-sec"><h4>Customer &amp; project${badge('customer')}</h4><div class="pk-grid pk-keep2">
         ${txt('customer', 'Customer', { full: true })}
@@ -687,16 +733,22 @@
       </div></div>
 
       <div class="pk-sec"><h4>Materials &amp; specifications${badge('specs')}</h4>
-        <div class="ct-sub">Shingles — CertainTeed</div>${chips(GROUPS.shingles_certainteed)}
-        <div class="ct-sub">Shingles — Tamko</div>${chips(GROUPS.shingles_tamko)}
-        <div class="ct-sub">Color</div>${chips(GROUPS.colors)}
+        ${BRANDS.map((b, i) => `<details class="ct-br" data-ctbrand="${b[0]}" ${brandCount(b[0]) || (!anyBrand && i === 0) ? 'open' : ''}>
+          <summary><span>${esc(b[1])}</span><small data-ctbrandn="${b[0]}">${brandNote(b[0])}</small></summary>
+          ${PARTS.map(pt => `<div class="ct-sub">${esc(pt[1])}</div>${chips(GROUPS[pt[0] + '_' + b[0]])}`).join('')}
+        </details>`).join('')}
+        <details class="ct-br" data-ctbrand="other" ${otherCount() ? 'open' : ''}>
+          <summary><span>Other brand</span><small data-ctbrandn="other">${otherCount() ? otherCount() + ' filled in' : ''}</small></summary>
+          <div class="pk-grid">${OTHER_BRAND.map(x => `<div class="pk-fld"><label for="ct-q-${x[0]}">${esc(x[1])}</label><input id="ct-q-${x[0]}" data-ctq="${x[0]}" value="${qv(x[0])}" ${dis}></div>`).join('')}</div>
+        </details>
+        <div class="ct-sub">Shingle color</div>${chips(GROUPS.colors)}
         <div class="ct-two">
-          <div><div class="ct-sub">Start strip</div>${chips(GROUPS.start_strip)}</div>
-          <div><div class="ct-sub">Underlayment</div>${chips(GROUPS.underlayment)}</div>
-          <div><div class="ct-sub">Ridge</div>${chips(GROUPS.ridge)}</div>
-          <div><div class="ct-sub">Valley</div>${chips(GROUPS.valley)}</div>
           <div><div class="ct-sub">Drip edge</div>${chips(GROUPS.drip_edge)}<div class="ct-sub" style="margin-top:8px">Drip edge color</div>${chips(GROUPS.drip_color)}</div>
+          <div><div class="ct-sub">Valley</div>${chips(GROUPS.valley)}</div>
           <div><div class="ct-sub">Decking</div>${chips(GROUPS.decking)}</div>
+          <div><div class="ct-sub">Flashing</div>${chips(GROUPS.flashing)}</div>
+          <div><div class="ct-sub">Gas vent &amp; pipe jack</div>${chips(GROUPS.gas_vent)}</div>
+          <div></div>
           <div><div class="ct-sub">Ventilation</div>${items(GROUPS.ventilation)}</div>
           <div><div class="ct-sub">Plumbing stacks</div>${items(GROUPS.plumbing)}</div>
         </div>
@@ -706,10 +758,10 @@
         ${c.addl.map((val, i) => `<div class="pk-fld"><label for="ct-addl-${i}">${i + 1}.</label><input id="ct-addl-${i}" data-ctaddl="${i}" value="${esc(val)}" ${dis}></div>`).join('')}
       </div></div>
 
-      <div class="pk-sec"><h4>Warranty</h4>${chips(GROUPS.warranty)}</div>
+      <div class="pk-sec"><h4>Warranty</h4>${WARRANTY.map(w => `<div class="ct-sub">${esc(w[1])}</div>${chips(GROUPS[w[0]])}`).join('')}</div>
 
       <div class="pk-sec ct-pay"><h4>Payment schedule${badge('payment')}</h4><div class="pk-grid pk-keep2">
-        ${txt('rcv', 'RCV total charge ($)', { mode: 'decimal' })}${txt('netClaim', 'Net claim amount due ($)', { mode: 'decimal' })}
+        ${txt('rcv', 'Replacement Cost Value (RCV) ($)', { mode: 'decimal' })}${txt('netClaim', 'Net claim amount due ($)', { mode: 'decimal' })}
         ${txt('deductible', 'Deductible amount due ($)', { mode: 'decimal' })}${txt('depreciation', 'Depreciation amount due ($)', { mode: 'decimal' })}
       </div><div style="margin-top:8px">${items(GROUPS.review)}</div></div>
       ${signed ? '' : '<p class="pk-note">Changes save automatically. The signed PDF shows exactly what was checked here.</p>'}`;
@@ -746,6 +798,8 @@
       if (t) { const s = specSummary(c); t.className = 'pk-badge ' + (all.length ? 'need' : 'ok'); t.textContent = all.length ? all.length + ' missing' : (s || 'All filled'); }
       panel.querySelectorAll('[data-ct]').forEach(el => el.classList.toggle('miss', all.indexOf(el.dataset.ct) >= 0));
       panel.querySelectorAll('[data-ctq]').forEach(el => el.classList.toggle('miss', all.indexOf(el.dataset.ctq) >= 0));
+      BRANDS.forEach(b => { const n = panel.querySelector(`[data-ctbrandn="${b[0]}"]`); if (n) n.textContent = brandNote(b[0]); });
+      const on = panel.querySelector('[data-ctbrandn="other"]'); if (on) on.textContent = otherCount() ? otherCount() + ' filled in' : '';
     };
     refreshMissing();
     panel.querySelectorAll('[data-ct]').forEach(el => el.addEventListener('input', () => { c[el.dataset.ct] = el.value; persist(); }));
@@ -768,9 +822,6 @@
       const k = el.dataset.ctc;
       c.checks[k] = !(c.checks[k] === true);
       el.classList.toggle('on', c.checks[k]); el.setAttribute('aria-pressed', String(c.checks[k]));
-      // picking a Tamko / CertainTeed product also ticks the brand box on the form
-      const brand = /^shingles_certainteed_(?!1$)/.test(k) ? 'shingles_certainteed_1' : /^shingles_tamko_(?!1$)/.test(k) ? 'shingles_tamko_1' : null;
-      if (brand && c.checks[k] && c.checks[brand] !== true) { c.checks[brand] = true; const b = panel.querySelector(`[data-ctc="${brand}"]`); if (b) { b.classList.add('on'); b.setAttribute('aria-pressed', 'true'); } }
       persist();
     }));
   }

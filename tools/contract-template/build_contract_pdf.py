@@ -4,11 +4,12 @@
 
 The CRM fills the AcroForm fields by name (crm-contract.js), draws the homeowner's
 initials / signatures on the "spot" fields, then flattens the form. Field names must
-stay in sync with crm-contract.js.
+stay in sync with crm-contract.js (crm-contract.test.js checks them against
+tools/contract-template/fields.json, which this script writes).
 
 Run from the repo root:  python3 tools/contract-template/build_contract_pdf.py
 """
-import json, os
+import json, os, re
 from reportlab.lib.colors import Color, HexColor, white
 from reportlab.lib.pagesizes import legal
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -27,12 +28,13 @@ GREY = HexColor('#757D8D')
 LINE = HexColor('#8A94A8')
 FILL = HexColor('#EEF3FC')        # field background
 RULE = HexColor('#253A54')
-VERSION = 'SSPR – Contract Confirmation · ver. 11/2026'
+VERSION = 'SSPR – Contract Confirmation · ver. 12/2026'
 
-c = canvas.Canvas(OUT, pagesize=legal)
+c = canvas.Canvas(OUT, pagesize=(W, H), invariant=1)
 c.setTitle('StormShield Pro Roofing – Contract Confirmation')
 c.setAuthor('StormShield Pro Roofing')
 form = c.acroForm
+FIELDS = {'text': [], 'check': []}   # every field name, written to fields.json
 
 
 # ----------------------------------------------------------------- primitives
@@ -102,8 +104,16 @@ def para(x, y, s, width, size=7.6, leading=None, bold_lead='', color=INK):
 
 def field(name, x, y, w, h=12.5, size=8.5, fill=True):
     """Text field. (x, y) is the bottom-left corner."""
+    if fill:
+        # drawn on the page itself so the box and its writing line always print
+        c.setFillColor(FILL)
+        c.rect(x, y, w, h, stroke=0, fill=1)
+        c.setStrokeColor(LINE)
+        c.setLineWidth(0.6)
+        c.line(x, y, x + w, y)
+    FIELDS['text'].append(name)
     form.textfield(name=name, x=x, y=y, width=w, height=h, borderWidth=0,
-                   fillColor=FILL if fill else None, textColor=INK, fontName='Helvetica',
+                   fillColor=None, textColor=INK, fontName='Helvetica',
                    fontSize=size, forceBorder=False, relative=False)
 
 
@@ -116,6 +126,7 @@ def labelled(label, name, x, y, w, lw=None, size=8.5, bold=False):
 
 def check(name, x, y, label, size=7.8, boxs=7.6, lx=None):
     """Checkbox with a label to its right. (x, y) is the baseline of the row."""
+    FIELDS['check'].append(name)
     form.checkbox(name=name, x=x, y=y - 1.2, size=boxs, buttonStyle='check', borderWidth=0.8,
                   borderColor=LINE, fillColor=white, textColor=INK, forceBorder=True, relative=False)
     text((lx if lx is not None else x + boxs + 3.5), y, label, size)
@@ -123,15 +134,16 @@ def check(name, x, y, label, size=7.8, boxs=7.6, lx=None):
 
 def spot(name, x, y, w, h):
     """Invisible field whose rectangle tells the CRM where ink / auto-text goes."""
+    FIELDS['text'].append(name)
     form.textfield(name=name, x=x, y=y, width=w, height=h, borderWidth=0, fillColor=None,
                    textColor=INK, fontName='Helvetica', fontSize=9, forceBorder=False, relative=False)
 
 
-def sigline(x, y, w, label):
+def sigline(x, y, w, label, size=6.6):
     c.setStrokeColor(INK)
     c.setLineWidth(0.6)
     c.line(x, y, x + w, y)
-    text(x, y - 8, label, 6.6, color=GREY)
+    text(x, y - 8, label, size, color=GREY)
 
 
 def section(y, title, right=None):
@@ -145,7 +157,7 @@ def section(y, title, right=None):
 
 
 def header(title, subtitle, page_no):
-    top = H - M
+    top = H - 22                  # top margin, matched to the footer's bottom margin
     c.drawImage(LOGO, M, top - 72, width=78, height=72, mask='auto')
     spaced(M + 92, top - 24, 'STORM DAMAGE EXPERTS', 7.6, GREY, 2.4)
     text(M + 92, top - 40, '12111 Forest Sage Ln, Pearland, TX 77584', 8.6)
@@ -162,171 +174,271 @@ def header(title, subtitle, page_no):
 
 
 # ================================================================= PAGE 1
-y = header('CONTRACT CONFIRMATION', 'MASTER RESTORATION AGREEMENT  ·  PAGE 1 OF 2', 'Page 1 of 2')
+y = header('CONTRACT CONFIRMATION', 'PAGE 1 OF 2', 'Page 1 of 2')
 
 # ---- customer & project information
 y = section(y, 'CUSTOMER & PROJECT INFORMATION')
 colw = (W - 2 * M - 18) / 2
 lx, rx = M, M + colw + 18
-rows = [('Customer', 'customer', 'Cell #', 'cell'),
-        ('Street address', 'street', 'Representative', 'rep'),
-        ('City / State / Zip', 'citystatezip', 'Contract date', 'contract_date'),
-        ('Email', 'email', 'Build date', 'build_date')]
-for la, na, lb, nb in rows:
+for la, na, lb, nb in [('Customer', 'customer', 'Cell #', 'cell'),
+                       ('Street address', 'street', 'Representative', 'rep'),
+                       ('City / State / Zip', 'citystatezip', 'Contract date', 'contract_date'),
+                       ('Email', 'email', 'Build date', 'build_date')]:
     labelled(la, na, lx, y - 4, colw, lw=76)
     labelled(lb, nb, rx, y - 4, colw, lw=76)
-    y -= 16.5
-y -= 8
+    y -= 16
+y -= 5
 
-# ---- material & specifications
+# ---- material & specifications (boxed cards, one per manufacturer)
 y = section(y, 'MATERIAL & SPECIFICATIONS')
-RH = 11.0                       # checkbox row height
-gap = 12
-cw4 = (W - 2 * M - 3 * gap) / 4
-cx = [M + i * (cw4 + gap) for i in range(4)]
+RH = 11.0                       # row pitch inside a card
+CG = 8                          # gap between cards
+VG = 4                          # vertical gap between cards
+CW = (W - 2 * M - 3 * CG) / 4
+cx = [M + i * (CW + CG) for i in range(4)]
+PAD = 7
 
 
-def colhead(x, y, s):
+def colhead(x, y, s, w=None, right=None):
     text(x, y, s, 7.6, bold=True, color=NAVY)
+    if right:
+        text(x + (w or CW), y, right, 6.4, color=GREY, align='right')
     c.setStrokeColor(LINE)
     c.setLineWidth(0.4)
-    c.line(x, y - 3, x + cw4, y - 3)
+    c.line(x, y - 3, x + (w or CW), y - 3)
     return y - 12.5
 
 
-def checks(x, y, items):
-    for name, label in items:
-        check(name, x, y, label)
+def card(x, top, w, h, title):
+    """Bordered card with a tinted title band. `top` is the y of its top edge."""
+    c.setFillColor(FILL)
+    c.roundRect(x, top - h, w, h, 3, stroke=0, fill=1)
+    c.setFillColor(white)
+    c.rect(x, top - h, w, h - 15, stroke=0, fill=1)
+    c.setStrokeColor(HexColor('#C9D1E0'))
+    c.setLineWidth(0.5)
+    c.roundRect(x, top - h, w, h, 3, stroke=1, fill=0)
+    text(x + PAD, top - 10.6, title, 7.8, bold=True, color=NAVY)
+
+
+def glabel(x, y, s, w):
+    """Small group label with a hairline running to the card's edge."""
+    text(x, y, s, 6.2, bold=True, color=GREY)
+
+
+def uline(name, x, y, w):
+    """Write-in line (a text field with a rule under it)."""
+    field(name, x, y - 2.5, w, h=10, size=8, fill=False)
+    c.setStrokeColor(LINE)
+    c.setLineWidth(0.5)
+    c.line(x, y - 2, x + w, y - 2)
+
+
+def rows(x, y, items, size=7.8):
+    """items: (name, label) · (name, 'Other', textname) write-in · [(name, label, dx), …] sharing one row."""
+    for r in items:
+        if isinstance(r, list):
+            for name, label, dx in r:
+                check(name, x + dx, y, label, size=size)
+        elif len(r) == 3:
+            check(r[0], x, y, r[1], size=size)
+            lw = stringWidth(r[1], 'Helvetica', size) + 15
+            uline(r[2], x + lw, y, CW - 2 * PAD - lw)
+        else:
+            check(r[0], x, y, r[1], size=size)
         y -= RH
     return y
 
 
-def check_other(name, tname, x, y, label='Other', fw=None):
+def groups(x, y, gs, slots):
+    """slots: rows reserved per group, so the groups line up across the brand cards."""
+    for i, (head, items) in enumerate(gs):
+        glabel(x, y, head, CW - 2 * PAD)
+        rows(x, y - RH, items)
+        y = y - RH - slots[i] * RH
+    return y
+
+
+def qty(name, x, y, label, unit, qname, qw=28):
     check(name, x, y, label)
     lw = stringWidth(label, 'Helvetica', 7.8) + 15
-    field(tname, x + lw, y - 3, (fw or cw4) - lw, h=11, size=8)
+    uline(qname, x + lw, y, qw)
+    if unit:
+        text(x + lw + qw + 3, y, unit, 7.2, color=GREY)
     return y - RH
 
 
-# row A: shingles | tamko | colors | start strip
-yA = y
-ya = colhead(cx[0], yA, 'SHINGLES')
-ya = checks(cx[0], ya, [('shingles_certainteed_1', 'CertainTeed'), ('shingles_certainteed_2', 'Landmark'),
-                        ('shingles_certainteed_3', 'Landmark Pro'), ('shingles_certainteed_4', 'Landmark Climate Flex'),
-                        ('shingles_certainteed_5', 'Presidential Shake'), ('shingles_certainteed_6', 'Presidential Shake TL'),
-                        ('shingles_certainteed_7', 'Carriage House'), ('shingles_certainteed_8', 'Belmont'),
-                        ('shingles_certainteed_9', 'Grand Manor'), ('shingles_certainteed_10', 'Solaris')])
-yb = colhead(cx[1], yA, 'TAMKO')
-yb = checks(cx[1], yb, [('shingles_tamko_1', 'Tamko'), ('shingles_tamko_2', 'Heritage'), ('shingles_tamko_3', 'Titan XT'),
-                        ('shingles_tamko_4', 'StormFighter FLEX'), ('shingles_tamko_5', 'HailGuard')])
-yb = check_other('shingles_tamko_6', 'shingles_other', cx[1], yb)
-yc = colhead(cx[2], yA, 'COLORS')
-yc = checks(cx[2], yc, [('colors_1', 'Burnt Sienna / Rustic Hickory'), ('colors_2', 'Georgetown / Oxford Gray'),
-                        ('colors_3', 'Cobblestone Gray / Antique Slate'), ('colors_4', 'Thunderstorm Gray'),
-                        ('colors_5', 'Espresso / Black Walnut'), ('colors_6', 'Heather Blend / Natural Timber'),
-                        ('colors_7', 'Moire Black / Rustic Black'), ('colors_8', 'Silver Birch / Old English Pewter'),
-                        ('colors_9', 'Resawn Shake / Rustic Cedar'), ('colors_10', 'Weathered Wood')])
-yc = check_other('colors_11', 'color_other', cx[2], yc)
-yd = colhead(cx[3], yA, 'START STRIP')
-yd = checks(cx[3], yd, [('start_strip_1', 'Swift Start'), ('start_strip_2', 'Tamko Starter Strip')])
-yd = check_other('start_strip_3', 'start_strip_other', cx[3], yd)
-yd -= 4
-yd = colhead(cx[3], yd, 'DRIP EDGE')
-yd = checks(cx[3], yd, [('drip_edge_1', 'Use existing')])
-yd = check_other('drip_edge_2', 'drip_edge_size', cx[3], yd, 'Pre-finished edge, size')
-text(cx[3], yd, 'Color (check one)', 7.2, color=GREY)
-yd -= RH
-half = cw4 / 2
-check('de_color_black', cx[3], yd, 'Black'); check('de_color_white', cx[3] + half, yd, 'White'); yd -= RH
-check('de_color_brown', cx[3], yd, 'Brown'); check('de_color_almond', cx[3] + half, yd, 'Almond'); yd -= RH
-check('de_color_bronze', cx[3], yd, 'Bronze'); check('de_color_gray', cx[3] + half, yd, 'Gray'); yd -= RH
-check('de_color_tan', cx[3], yd, 'Tan'); yd -= RH
-y = min(ya, yb, yc, yd) - 4
-
-# row B: underlayment | ridge | valley | ventilation (static/turbine/color)
-yB = y
-ya = colhead(cx[0], yB, 'UNDERLAYMENT')
-ya = checks(cx[0], ya, [('underlayment_1', 'Roof Runner'), ('underlayment_2', 'Synthetic'), ('underlayment_3', 'Radiant Barrier')])
-ya = check_other('underlayment_4', 'underlayment_other', cx[0], ya)
-yb = colhead(cx[1], yB, 'RIDGE')
-yb = checks(cx[1], yb, [('ridge_1', 'Shadow Ridge'), ('ridge_2', 'Cedar Crest'), ('ridge_3', 'Tamko Heritage'),
-                        ('ridge_4', 'Tamko Heritage Designer'), ('ridge_5', 'Tamko Proline')])
-yb = check_other('ridge_6', 'ridge_other', cx[1], yb)
-yc = colhead(cx[2], yB, 'VALLEY')
-yc = checks(cx[2], yc, [('valley_1', 'Ice & Water Shield'), ('valley_2', '"W" Metal'), ('valley_3', 'Valley Metal')])
-yc = check_other('valley_4', 'valley_other', cx[2], yc)
-yd = colhead(cx[3], yB, 'DECKING')
-yd = checks(cx[3], yd, [('decking_1', 'OSB'), ('decking_2', 'Plywood'), ('decking_3', 'Radiant Barrier')])
-yd = check_other('decking_4', 'decking_other', cx[3], yd)
-y = min(ya, yb, yc, yd) - 4
-
-# row C: ventilation (two columns) | plumbing stacks
-yC = y
+# Field names: boxes the old contract already had keep their old names (shingles_certainteed_2,
+# start_strip_1, ridge_3, valley_1 …) so contracts filled out before this layout still fill it.
+BRANDS = (
+    ('CERTAINTEED', [
+        ('SHINGLES', [('shingles_certainteed_2', 'Landmark'), ('shingles_certainteed_3', 'Landmark Pro'),
+                      ('shingles_certainteed_4', 'Landmark Climate Flex'), ('shingles_certainteed_5', 'Presidential Shake'),
+                      ('shingles_certainteed_6', 'Presidential Shake TL'),
+                      [('shingles_certainteed_7', 'Carriage House', 0), ('shingles_certainteed_8', 'Belmont', 68)],
+                      [('shingles_certainteed_9', 'Grand Manor', 0), ('shingles_certainteed_10', 'Solaris', 68)]]),
+        ('STARTER', [('start_strip_1', 'SwiftStart'), ('ct_st_high_performance', 'High-Performance Starter'),
+                     ('ct_st_presidential', 'Presidential Starter')]),
+        ('UNDERLAYMENT', [[('underlayment_1', 'RoofRunner', 0), ('ct_ul_diamonddeck', 'DiamondDeck', 56)],
+                          ('underlayment_2', 'Synthetic')]),
+        ('ICE & WATER', [('ct_iw_winterguard', 'WinterGuard'), ('ct_iw_other', 'Other', 'ct_iw_other_txt')]),
+        ('HIP & RIDGE', [[('ridge_1', 'Shadow Ridge', 0), ('ridge_2', 'Cedar Crest', 63)],
+                         ('ct_hr_mountain_ridge', 'Mountain Ridge')])]),
+    ('TAMKO', [
+        ('SHINGLES', [('shingles_tamko_2', 'Heritage'), ('shingles_tamko_3', 'Titan XT'),
+                      ('shingles_tamko_4', 'StormFighter FLEX'), ('shingles_tamko_5', 'HailGuard')]),
+        ('STARTER', [('start_strip_2', 'TAMKO Shingle Starter')]),
+        ('UNDERLAYMENT', [[('tk_ul_synthetic_guard', 'Synthetic Guard', 0), ('tk_ul_synthetic', 'Synthetic', 70)],
+                          ('tk_ul_synthetic_guard_plus', 'Synthetic Guard Plus')]),
+        ('ICE & WATER', [('tk_iw_moisture_guard', 'Moisture Guard'), ('tk_iw_other', 'Other', 'tk_iw_other_txt')]),
+        ('HIP & RIDGE', [[('ridge_3', 'Heritage', 0), ('ridge_5', 'Proline', 58)], ('ridge_4', 'Heritage Designer')])]),
+    ('OWENS CORNING', [
+        ('SHINGLES', [('oc_sh_oakridge', 'Oakridge'), ('oc_sh_duration', 'Duration'),
+                      ('oc_sh_duration_designer', 'Duration Designer'), ('oc_sh_duration_storm', 'Duration STORM'),
+                      ('oc_sh_duration_flex', 'Duration FLEX')]),
+        ('STARTER', [('oc_st_starter_strip_plus', 'Starter Strip Plus')]),
+        ('UNDERLAYMENT', [[('oc_ul_proarmor', 'ProArmor', 0), ('oc_ul_deckdefense', 'DeckDefense', 56)],
+                          [('oc_ul_rhinoroof_u20', 'RhinoRoof U20', 0), ('oc_ul_synthetic', 'Synthetic', 68)]]),
+        ('ICE & WATER', [('oc_iw_weatherlock', 'WeatherLock'), ('oc_iw_other', 'Other', 'oc_iw_other_txt')]),
+        ('HIP & RIDGE', [[('oc_hr_proedge', 'ProEdge', 0), ('oc_hr_rizeridge', 'RIZERidge', 58)],
+                         [('oc_hr_decoridge', 'DecoRidge', 0), ('oc_hr_duraridge', 'DuraRidge', 58)],
+                         ('oc_hr_impactridge', 'ImpactRidge')])]),
+)
+# Other brand: one write-in line per part of the roof system
+OTHER_BRAND = (('SHINGLES', 'shingles_other'), ('STARTER', 'start_strip_other'), ('UNDERLAYMENT', 'underlayment_other'),
+               ('ICE & WATER', 'icewater_other'), ('HIP & RIDGE', 'ridge_other'))
+# Shingle colours, two to a row: Owens Corning first, then CertainTeed, then TAMKO
+COLORS = [('Onyx Black', 'Estate Gray'), ('Driftwood', 'Brownwood'), ('Teak', 'Desert Tan'),
+          ('Antique Silver', 'Peppercorn'), ('Williamsburg Gray', 'Midnight Plum'),
+          ('Weathered Wood', 'Moire Black'), ('Georgetown Gray', 'Burnt Sienna'),
+          ('Cobblestone Gray', 'Colonial Slate'), ('Heather Blend', 'Rustic Black'),
+          ('Rustic Hickory', 'Oxford Grey'), ('Thunderstorm', 'Rustic Brown'),
+          ('Natural Timber', 'Black Walnut')]
 
 
-def check_qty(name, qname, x, y, label, unit, qw=34):
-    check(name, x, y, label)
-    lw = stringWidth(label, 'Helvetica', 7.8) + 15
-    field(qname, x + lw, y - 3, qw, h=11, size=8)
-    text(x + lw + qw + 3, y, unit, 7.2, color=GREY)
-    return y - RH
+def slug(s):
+    return re.sub(r'[^a-z0-9]+', '_', s.lower()).strip('_')
 
 
-ya = colhead(cx[0], yC, 'VENTILATION')
-ya = check_qty('vent_left_1', 'vent_ridge_lf', cx[0], ya, 'Ridge vent', 'LF')
-ya = check_qty('vent_left_2', 'vent_power_qty', cx[0], ya, 'Power vents', 'qty')
-ya = check_qty('vent_left_3', 'vent_solar_qty', cx[0], ya, 'Solar vents', 'qty')
-yb = colhead(cx[1], yC, ' ')
-yb = check_qty('vent_right_1', 'vent_static_qty', cx[1], yb, 'Static', 'qty')
-yb = check_qty('vent_right_2', 'vent_turbine_qty', cx[1], yb, 'Turbine', 'qty')
-yb = check_qty('vent_right_3', 'vent_color_qty', cx[1], yb, 'Color', '', qw=60)
-yc = colhead(cx[2], yC, 'PLUMBING STACKS')
-yc = check_qty('plumbing_1', 'plumbing_3in1_qty', cx[2], yc, '3-in-1', 'qty')
-yc = check_qty('plumbing_2', 'plumbing_1_5_lead_qty', cx[2], yc, '1-1/2" lead', 'qty')
-yd = colhead(cx[3], yC, ' ')
-yd = check_qty('plumbing_3', 'plumbing_2_lead_qty', cx[3], yd, '2" lead', 'qty')
-yd = check_qty('plumbing_4', 'plumbing_3_lead_qty', cx[3], yd, '3" lead', 'qty')
-y = min(ya, yb, yc, yd) - 7
+top = y + 6
+SLOTS = [max(len(g[i][1]) for _, g in BRANDS) for i in range(5)]
+GP, CP = 18.5, 9.4                 # other-brand group pitch, colour row pitch
+gen_h = 15 + 8 + 4 * GP + 9.5 + 5
+color_h = 15 + 9 + len(COLORS) * CP + CP + 3
+brand_h = max(15 + 9 + (sum(SLOTS) + 4) * RH + 5, color_h + VG + gen_h)
+for i, (name, gs) in enumerate(BRANDS):
+    card(cx[i], top, CW, brand_h, name)
+    groups(cx[i] + PAD, top - 24, gs, SLOTS)
+x = cx[3] + PAD
+card(cx[3], top, CW, gen_h, 'OTHER BRAND')
+gy = top - 23
+for head, name in OTHER_BRAND:
+    glabel(x, gy, head, CW - 2 * PAD)
+    uline(name, x, gy - 9.5, CW - 2 * PAD)
+    gy -= GP
+ctop = top - gen_h - VG
+card(cx[3], ctop, CW, brand_h - gen_h - VG, 'SHINGLE COLOR')
+yy = ctop - 24
+for pair in COLORS:
+    for k, col in enumerate(pair):
+        check('color_' + slug(col), x + k * 68, yy, col, size=6.6)
+    yy -= CP
+check('color_other_cb', x, yy, 'Other', size=6.6)
+uline('color_other', x + 30, yy, CW - 2 * PAD - 30)
+
+# ---- roof details: four cards, then ventilation / flashing / gas vent
+top2 = top - brand_h - VG
+h2 = 15 + 9 + 3 * RH + 4
+card(cx[0], top2, CW, h2, 'DRIP EDGE')
+x0, ya = cx[0] + PAD, top2 - 24
+for i, (nm_, lab) in enumerate((('drip_edge_existing', 'Existing'), ('drip_edge_2x2', '2"x2"'),
+                                ('drip_edge_4x2', '4"x2"'))):
+    check(nm_, x0 + (0, 41, 80)[i], ya, lab, size=7.4)
+ya -= RH
+text(x0, ya, 'Color', 7.8, color=GREY)
+for i, col in enumerate([None, 'Black', 'White', 'Brown', 'Almond', 'Bronze', 'Gray', 'Tan']):
+    if col:
+        check('de_color_' + col.lower(), x0 + (0, 41, 80)[i % 3], ya - (i // 3) * RH, col, size=7.4)
+card(cx[1], top2, CW, h2, 'VALLEY')
+rows(cx[1] + PAD, top2 - 24, [('valley_1', 'Ice & Water Shield'), ('valley_2', '"W" Metal'), ('valley_3', 'Valley Metal'),
+                              ('valley_4', 'Other', 'valley_other')])
+card(cx[2], top2, CW, h2, 'DECKING')
+rows(cx[2] + PAD, top2 - 24, [('decking_1', 'OSB'), ('decking_2', 'Plywood'), ('decking_3', 'Radiant Barrier'),
+                              ('decking_4', 'Other', 'decking_other')])
+card(cx[3], top2, CW, h2, 'PLUMBING STACKS')
+yy = top2 - 24
+for name, lab, qn in (('plumbing_1', '3-in-1', 'plumbing_3in1_qty'), ('plumbing_2', '1-1/2" lead', 'plumbing_1_5_lead_qty'),
+                      ('plumbing_3', '2" lead', 'plumbing_2_lead_qty'), ('plumbing_4', '3" lead', 'plumbing_3_lead_qty')):
+    yy = qty(name, cx[3] + PAD, yy, lab, 'qty', qn, qw=40)
+
+top3 = top2 - h2 - VG
+h3 = 15 + 9 + 2 * RH + 4
+vw = 2 * CW + CG
+card(M, top3, vw, h3, 'VENTILATION')
+half = (vw - 2 * PAD) / 2
+for i, col in enumerate(((('vent_left_1', 'Ridge vent', 'LF', 'vent_ridge_lf'), ('vent_right_1', 'Static', 'qty', 'vent_static_qty'),
+                          ('vent_left_2', 'Power vents', 'qty', 'vent_power_qty')),
+                         (('vent_right_2', 'Turbine', 'qty', 'vent_turbine_qty'),
+                          ('vent_left_3', 'Solar vents', 'qty', 'vent_solar_qty')))):
+    yy = top3 - 24
+    for name, lab, unit, qn in col:
+        yy = qty(name, M + PAD + i * half, yy, lab, unit, qn, qw=50)
+card(cx[2], top3, CW, h3, 'FLASHING')
+rows(cx[2] + PAD, top3 - 24, [('flash_step', 'Step flashing'), ('flash_counter', 'Counter flashing'),
+                              [('flash_chimney', 'Chimney', 0), ('flash_skylight', 'Skylight', 58)]])
+card(cx[3], top3, CW, h3, 'GAS VENT & PIPE JACK')
+rows(cx[3] + PAD, top3 - 24, [('gas_vent_base', 'Gas vent base'),
+                              [('gas_storm_collar', 'Storm collar', 0), ('gas_rain_cap', 'Rain cap', 62)],
+                              ('gas_4way_pipe_jack', '4-way vent / pipe jack')])
+y = top3 - h3 - 12
 
 # ---- additional items
 y = section(y, 'ADDITIONAL ITEMS')
-for i in range(4):
-    for col, n in ((0, i + 1), (1, i + 5)):
-        xx = M + col * (colw + 18)
+ADDL = 4
+for i in range(ADDL):
+    for coln, n in ((0, i + 1), (1, i + 1 + ADDL)):
+        xx = M + coln * (colw + 18)
         text(xx, y - 1, '%d.' % n, 8, color=GREY)
-        field('addl_%d' % n, xx + 14, y - 4, colw - 14, h=12, size=8.2)
-    y -= 14.5
-y -= 6
+        field('addl_%d' % n, xx + 14, y - 4, colw - 14, h=10.2, size=8.2)
+    y -= 11.9
+y -= 4
 
-# ---- warranty
-y = section(y, 'WARRANTY')
-wy = y - 2
-check('warranty_standard', M, wy, 'Standard')
-check('warranty_3star', M + 92, wy, '3-Star (20-year non-prorated)')
-check('warranty_4star', M + 236, wy, '4-Star (50-year non-prorated)')
-check('warranty_5star', M + 380, wy, '5-Star')
-wy -= RH + 1
-check('warranty_lifetime', M, wy, 'Lifetime Workmanship Warranty')
-check('warranty_class3', M + 180, wy, 'Class 3 Impact Resistance  +  160 mph wind  +  10-year algae warranty')
-y = wy - 16
+# ---- warranty & payment schedule
+WCOLS = (('MANUFACTURER', [('war_mfr_standard', 'Standard (10-Year)'), ('war_mfr_20', '20-Year Non-Prorated'),
+                           ('war_mfr_50', '50-Year Non-Prorated')]),
+         ('WORKMANSHIP', [('war_work_3', '3 Year'), ('war_work_5', '5 Year'), ('war_work_10', '10 Year'),
+                          ('war_work_lifetime', 'Lifetime')]),
+         ('WIND RATING', [('war_wind_110', '110 mph'), ('war_wind_130', '130 mph'), ('war_wind_160', '160 mph')]),
+         ('IMPACT', [('war_impact_3', 'Class 3'), ('war_impact_4', 'Class 4')]),
+         ('ALGAE', [('war_algae_10', '10 Year'), ('war_algae_15', '15 Year'), ('war_algae_25', '25 Year')]))
+PAYROWS = (('Replacement Cost Value (RCV)', 'rcv'), ('Net claim amount due', 'net_claim'),
+           ('Deductible amount due', 'deductible'), ('Depreciation amount due', 'depreciation'))
+_lab = 'All reviews have been submitted'
 
-# ---- payment schedule
-y = section(y, 'PAYMENT SCHEDULE IS AS FOLLOWS')
-py = y - 3
-pw = 270
-for label, name in (('Replacement Cost Value (RCV) total charge', 'rcv'), ('Net claim amount due', 'net_claim'),
-                    ('Deductible amount due', 'deductible'), ('Depreciation amount due', 'depreciation')):
-    text(M, py + 2.5, label, 8, bold=(name == 'rcv'))
-    text(M + 178, py + 2.5, '$', 8.5, bold=True)
-    field(name, M + 186, py, 84, size=8.8)
-    py -= 16
-bx = M + pw + 24
-c.setFillColor(FILL)
-c.roundRect(bx, py + 4, W - M - bx, y - py - 6, 4, stroke=0, fill=1)
-text(bx + 10, y - 12, 'Ask your StormShield representative about our Review Rebate.', 7.6, bold=True)
-check('review_submitted', bx + 10, y - 27, 'All reviews have been submitted', 7.6)
-text(bx + 10, y - 44, 'PLEASE MAKE CHECKS PAYABLE TO:', 7, bold=True, color=GREY)
-text(bx + 10, y - 55, 'STORMSHIELD PRO ROOFING', 8.6, bold=True, color=NAVY)
+y = section(y, 'WARRANTY & PAYMENT SCHEDULE')
+wy = y
+wws = [max(stringWidth(h_, 'Helvetica-Bold', 7.6),
+           max(stringWidth(i_[1], 'Helvetica', 7.8) for i_ in its) + 11.1) for h_, its in WCOLS]
+wws[0] = max(wws[0], 80)
+wgap = min((306 - sum(wws)) / (len(WCOLS) - 1), 46)
+x0 = 0
+for (head, items), w0 in zip(WCOLS, wws):
+    yy = colhead(M + x0, wy, head, w0)
+    for name, it in items:
+        check(name, M + x0, yy, it)
+        yy -= RH
+    x0 += w0 + wgap
+px = M + 314
+pw = W - M - px
+py = colhead(px, wy, 'PAYMENT SCHEDULE', pw, right='Make checks payable to: StormShield Pro Roofing') - 3
+for label, name in PAYROWS:        # the three amounts sit indented under the RCV total
+    text(px + (0 if name == 'rcv' else 8), py + 2.5, label, 7.8, bold=(name == 'rcv'))
+    text(px + 126, py + 2.5, '$', 8.5, bold=True)
+    field(name, px + 134, py, pw - 134, h=12, size=8.8)
+    py -= 13
+text(px, py + 2.5, 'Review Rebate', 7.8, bold=True, color=NAVY)
+check('review_submitted', px + pw - stringWidth(_lab, 'Helvetica', 7.8) - 11.1, py + 2.5, _lab, 7.8)
+py -= 12
 y = py + 2
 
 # ---- insurance pricing + supplements
@@ -339,9 +451,8 @@ y = para(M, y, 'Due to the unique nature of repairs to insurance claims, this co
          'primary insurance industry pricing database (Xactimate) based on the scope of work agreed upon with your '
          'insurer, including general contractor markup at customary insurance industry rates (10% overhead, 10% profit '
          'on Xactimate line items). Any substantial additions or deductions to the scope of the work will be handled by '
-         'written construction change orders.', W - 2 * M, size=7.3, leading=9.0)
+         'written construction change orders.', W - 2 * M, size=7.3, leading=8.7)
 y -= 3
-# supplements paragraph with the initials box on the left
 ibw, ibh = 62, 24
 c.setFillColor(FILL)
 c.rect(M, y - ibh + 2, ibw, ibh, stroke=0, fill=1)
@@ -355,32 +466,31 @@ y2 = para(M + ibw + 10, y, 'Potential supplements include, but are not limited t
           'supplemental items may be required by your local building official. By initialing here you agree to allow '
           'StormShield Pro Roofing & Construction to supplement your insurance carrier for the additional funds these '
           'items require, and that those supplemental funds are payable to StormShield Pro Roofing & Construction.',
-          W - 2 * M - ibw - 10, size=7.3, leading=9.0,
+          W - 2 * M - ibw - 10, size=7.3, leading=8.7,
           bold_lead='SOMETIMES SUPPLEMENTS ARE REQUIRED ON YOUR JOB IN ORDER TO COMPLETE THE WORK.')
 y = min(y2, y - ibh - 10) - 8
 
-# ---- authorized by
+# ---- authorized by (homeowner left, StormShield right)
 y = section(y, 'AUTHORIZED BY')
-y = para(M, y, 'By executing this two-page Master Restoration Agreement, the customer acknowledges comprehensive receipt, '
-         'review, and unconditional acceptance of both the primary work order specifications, notes and financial '
-         'allocations (page 1) and the Terms & Conditions (page 2).', W - 2 * M, size=7.3, leading=9.0)
-sy = y - 18
-sw = 300
-sigline(M, sy, sw, 'AUTHORIZED HOMEOWNER SIGNATURE')
-spot('sig_homeowner', M, sy + 1, sw, 30)
-sigline(M + sw + 30, sy, W - M - (M + sw + 30), 'DATE')
-field('homeowner_date', M + sw + 30, sy + 2, 120, h=12, size=9, fill=False)
-y = sy - 24
-y = para(M, y, 'We hereby agree to furnish labor and materials complete in accordance with the above specifications and in '
-         'conjunction with the original contract at the above stated price. Please make all checks payable to '
-         'StormShield Pro Roofing. StormShield Pro Roofing & Construction will not be responsible for checks made payable '
-         'to any other party.', W - 2 * M, size=7.3, leading=9.0)
-sy = y - 18
-sigline(M, sy, sw, 'STORMSHIELD PRO ROOFING & CONSTRUCTION REPRESENTATIVE')
-spot('sig_rep', M, sy + 1, sw, 30)
-sigline(M + sw + 30, sy, W - M - (M + sw + 30), 'DATE')
-field('rep_date', M + sw + 30, sy + 2, 120, h=12, size=9, fill=False)
+hw = (W - 2 * M - 18) / 2
+rx2 = M + hw + 18
+y1 = para(M, y, 'By executing this two-page contract, the customer acknowledges comprehensive receipt, '
+          'review, and unconditional acceptance of both the primary work order specifications, notes and financial '
+          'allocations (page 1) and the Terms & Conditions (page 2).', hw, size=7.3, leading=8.7)
+y2 = para(rx2, y, 'We hereby agree to furnish labor and materials complete in accordance with the above specifications '
+          'and in conjunction with the original contract at the above stated price. Please make all checks payable to '
+          'StormShield Pro Roofing. StormShield Pro Roofing & Construction will not be responsible for checks made '
+          'payable to any other party.', hw, size=7.3, leading=8.7)
+sy = min(y1, y2) - 23          # room for a signature above the line, clear of the text
+sw = hw - 62
+for x0, label, sname, dname in ((M, 'AUTHORIZED HOMEOWNER SIGNATURE', 'sig_homeowner', 'homeowner_date'),
+                                (rx2, 'STORMSHIELD PRO ROOFING & CONSTRUCTION REPRESENTATIVE', 'sig_rep', 'rep_date')):
+    sigline(x0, sy, sw, label, 6.0)
+    spot(sname, x0, sy + 1, sw, 18)
+    sigline(x0 + sw + 12, sy, hw - sw - 12, 'DATE', 6.0)
+    field(dname, x0 + sw + 12, sy + 2, hw - sw - 12, h=12, size=9, fill=False)
 print('page 1 bottom y =', round(sy - 10, 1))
+assert sy - 10 >= 30, 'page 1 runs into the footer'
 c.showPage()
 
 # ================================================================= PAGE 2
@@ -389,7 +499,7 @@ y = header('TERMS & CONDITIONS', 'MASTER CONTRACT TERMS  ·  LEGAL ADDENDUM RIDE
 y = section(y, 'STORMSHIELD PRO ROOFING & CONSTRUCTION — MASTER CONTRACT TERMS & CONDITIONS')
 cgap = 18
 tcw = (W - 2 * M - cgap) / 2
-size, lead = 7.8, 10.2
+size, lead = 7.7, 10.1
 # balance the two columns by measuring
 blocks = []
 for i, (head, body) in enumerate(TERMS):
@@ -433,7 +543,33 @@ for col, rng in ((0, range(0, split)), (1, range(split, len(blocks)))):
         bottom0 = yy
     else:
         bottom1 = yy
-y = min(bottom0, bottom1) - 8
+y = min(bottom0, bottom1) - 6
+NOTICE = ("Texas law requires a person insured under a property insurance policy to pay any deductible applicable to a "
+          "claim made under the policy. It is a violation of Texas law for a seller of goods or services who reasonably "
+          "expects to be paid wholly or partly from the proceeds of a property insurance claim to knowingly allow the "
+          "insured person to fail to pay, or assist the insured person's failure to pay, the applicable insurance "
+          "deductible.")
+_pad, _lead = 10, 14.5
+_line, _lines = '', []
+for _w in NOTICE.split(' '):
+    _t = (_line + ' ' + _w).strip()
+    if stringWidth(_t, 'Helvetica-Bold', 12) > W - 2 * M - 2 * _pad:
+        _lines.append(_line)
+        _line = _w
+    else:
+        _line = _t
+_lines.append(_line)
+_bh = 20 + len(_lines) * _lead + 4
+c.setFillColor(FILL)
+c.roundRect(M, y - _bh, W - 2 * M, _bh, 4, stroke=0, fill=1)
+text(M + _pad, y - 13, 'NOTICE REQUIRED BY TEXAS LAW', 7.6, bold=True, color=NAVY)
+c.setFont('Helvetica-Bold', 12)
+c.setFillColor(INK)
+_ty = y - 29
+for _l in _lines:
+    c.drawString(M + _pad, _ty, _l)
+    _ty -= _lead
+y -= _bh + 10
 
 # acknowledgement + initials at the foot of the terms
 c.setStrokeColor(NAVY)
@@ -449,7 +585,9 @@ text(M + ibw / 2, y - 22, 'Customer initials', 6.4, color=GREY, align='center')
 spot('initials_terms', M, y - 14, ibw, ibh)
 para(M + ibw + 12, y + 2, 'I have read and understand these Terms & Conditions, which are part of my StormShield Pro '
      'Roofing & Construction contract.', W - 2 * M - ibw - 12, size=8, leading=10.5, bold_lead='Acknowledgement.')
-print('page 2 bottom y =', round(y - 22, 1))
+assert y - 22 >= 33, 'page 2 runs into the footer'
 c.showPage()
 c.save()
-print('wrote', os.path.normpath(OUT))
+assert len(set(FIELDS['text'] + FIELDS['check'])) == len(FIELDS['text']) + len(FIELDS['check']), 'duplicate field name'
+json.dump({k: sorted(v) for k, v in FIELDS.items()}, open(os.path.join(HERE, 'fields.json'), 'w'), indent=1)
+print('wrote', os.path.normpath(OUT), '+ fields.json')
