@@ -111,6 +111,23 @@ test('sectionMissing counts blanks per section and follow-ups only when Yes', ()
   assert.deepStrictEqual(pk.sectionMissing(f).project, []);
 });
 
+test('authorization only: the flag is read from the answers, and only the authorization page’s answers count', () => {
+  assert.strictEqual(pk.isAuthOnly({ auth_only: true }), true);
+  assert.strictEqual(pk.isAuthOnly({ auth_only: 'yes' }), false);
+  assert.strictEqual(pk.isAuthOnly({}), false);
+  assert.strictEqual(pk.isAuthOnly(null), false);
+  const m = pk.sectionMissing({ auth_only: true, name: 'Maria', changed_insurance: 'yes' });
+  assert.deepStrictEqual(m.project, []);
+  assert.deepStrictEqual(m.loss, []);
+  assert.deepStrictEqual(m.client, ['street', 'city_state', 'zip', 'cell_phone']);
+  assert.deepStrictEqual(m.insurance, ['insurance_company', 'policy_number', 'date_of_loss']);
+  // signing needs the same three answers either way
+  assert.deepStrictEqual(pk.missingForSigning({ auth_only: true }), pk.missingForSigning({}));
+  // the flag is never written into the PDF
+  const v = pk.pdfValues({ auth_only: true, name: 'Maria' });
+  assert.ok(!('auth_only' in v.text) && v.checks.indexOf('auth_only') < 0);
+});
+
 test('packet ↔ job: only empty fields fill, both ways', () => {
   const j = { name: 'Maria Gonzalez', address: '4318 Briar Hollow Ln, Pearland, TX 77584', carrier: 'Allstate', claimNum: '0412-898',
     dateOfLoss: '2026-05-14', deductible: '1000', policyNum: '', adjName: '', adjPhone: '',

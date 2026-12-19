@@ -118,7 +118,10 @@ Deno.serve(async (req) => {
     const state = linkState(l);
     if (state === "missing") return fail("This signing link isn't valid.", 404);
     const isContract = l.doc === "contract";
-    const docWord = isContract ? "contract" : "packet";
+    // A packet link made with "Authorization only": the homeowner signs just the
+    // Third-Party Authorization (no contingency agreement, no initials).
+    const authOnly = !isContract && !!l.fields && l.fields.auth_only === true;
+    const docWord = isContract ? "contract" : authOnly ? "authorization" : "packet";
     if (state !== "open") return fail(state === "signed" ? `This ${docWord} was already signed.` : "This signing link is no longer active.", 409);
 
     // Validate what the homeowner did on their phone.
@@ -131,6 +134,9 @@ Deno.serve(async (req) => {
     if (isContract) {
       if (initialed.supp !== true || initialed.terms !== true || !isPng(r.initials)) return fail("Please initial the supplements paragraph and the terms.");
       if (!str(r.homeownerName) || !isPng(sig.homeowner)) return fail("Please sign the contract.");
+    } else if (authOnly) {
+      if (!str(r.homeownerName) || !isPng(sig.homeowner)) return fail("Please sign the authorization.");
+      if (coowner && (!str(r.coownerName) || !isPng(sig.coowner))) return fail("The co-owner still needs to sign.");
     } else {
       const allInitialed = [0, 1, 2, 3, 4].every((i) => initialed[i] === true || initialed[String(i)] === true) && initialed.ded === true;
       if (!allInitialed || !isPng(r.initials)) return fail("Please initial every key term.");
@@ -145,7 +151,7 @@ Deno.serve(async (req) => {
     const clean = {
       consentAt: iso(r.consentAt),
       homeownerName: str(r.homeownerName), coowner, coownerName: coowner ? str(r.coownerName) : "",
-      initials: r.initials, initialed,
+      initials: authOnly ? undefined : r.initials, initialed: authOnly ? {} : initialed,
       sig: { homeowner: sig.homeowner, coowner: coowner ? sig.coowner : undefined }, // rep signature comes from the link only
       tpaApplied: { homeowner: !isContract, coowner },
       at: { homeowner: iso(at.homeowner), coowner: coowner ? iso(at.coowner) : undefined, sspr: l.rep_signed_at || l.created_at },
@@ -174,7 +180,7 @@ Deno.serve(async (req) => {
     const day = pk.fmtDate(signedAt).replace(/(\d+)\/(\d+)\/(\d+)/, "$3-$1-$2");
     const name = isContract
       ? `${safe(fields.customer) || "Homeowner"} - ${safe(fields.street) || "Property"} - Contract (signed) - ${day}.pdf`
-      : `${safe(fields.name) || "Homeowner"} - ${safe(fields.street) || "Property"} - Claim Packet (signed) - ${day}.pdf`;
+      : `${safe(fields.name) || "Homeowner"} - ${safe(fields.street) || "Property"} - ${authOnly ? "Authorization" : "Claim Packet"} (signed) - ${day}.pdf`;
     const kind = isContract ? "signed_contract" : "packet";
     const path = `${l.job_id}/${kind}/${Date.now()}-${name.replace(/[^\w.\-]+/g, "_")}`;
 
@@ -195,6 +201,7 @@ Deno.serve(async (req) => {
       method: "remote", at: signedAt.toISOString(), cancelBy: out.cancelBy ? out.cancelBy.toISOString() : null, sha256: out.hash,
       homeowner: { name: clean.homeownerName }, coowner: coowner ? { name: clean.coownerName } : null,
       rep: { name: l.rep_name, user: l.created_by }, consentAt: clean.consentAt, file: { name, path }, linkId: l.id,
+      ...(isContract ? {} : { authOnly }),   // which packet was signed: full, or the authorization only
     };
     await sb.from("packet_links").update({
       signed_path: path, signed_summary: summary,
@@ -224,7 +231,7 @@ Deno.serve(async (req) => {
         const er = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/packet-email", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") },
-          body: JSON.stringify({ doc: l.doc || "packet", job_id: l.job_id, path, to: copyTo, cancelBy: out.cancelBy ? out.cancelBy.toISOString() : null }),
+          body: JSON.stringify({ doc: l.doc || "packet", job_id: l.job_id, path, to: copyTo, cancelBy: out.cancelBy ? out.cancelBy.toISOString() : null, auth_only: authOnly }),
         });
         const eo = await er.json().catch(() => ({}));
         if (eo.ok) emailedTo = copyTo;

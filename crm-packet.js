@@ -5,6 +5,10 @@
    fills it from the job, the rep completes the rest, the homeowner signs on
    the rep's phone or tablet, and the signed PDF is saved to the job.
 
+   Authorization only: when the homeowner won't sign the contingency agreement,
+   the rep switches the packet to "Authorization only" (fields.auth_only). Then
+   only the Third-Party Authorization page is filled, signed, sent and saved.
+
    Data:
      j.packet       { fields, status:'draft'|'signed', updatedAt, signed:{…} }
                     persisted inside the job's contract JSON as __packet
@@ -224,6 +228,10 @@
     return { text, checks };
   }
 
+  // Is this packet set to "Authorization only" (no contingency agreement)?
+  // The flag lives with the answers so it travels with a signing link's snapshot.
+  function isAuthOnly(fields) { return !!fields && fields.auth_only === true; }
+
   // What still needs filling before the homeowner can sign.
   function missingForSigning(fields) {
     const f = fields || {};
@@ -246,13 +254,15 @@
       loss: f.roof_wind === true || f.roof_hail === true ? [] : ['roof_loss'],
       insurance: ['insurance_company', 'policy_number', 'date_of_loss'].filter(blank)
     };
+    // Authorization only: just the answers printed on the authorization page count.
+    if (isAuthOnly(f)) { out.project = []; out.loss = []; return out; }
     if (f.changed_insurance === 'yes' && blank('prior_insurance')) out.project.push('prior_insurance');
     if (f.prior_claim === 'yes' && blank('prior_claim_allocated')) out.project.push('prior_claim_allocated');
     return out;
   }
 
   const api = { TEMPLATE_URL, PACKET_VERSION, TPA_MIRROR, TEXT_FIELDS, CHECK_FIELDS, YES_NO, KEY_TERMS, CANCEL_BUSINESS_DAYS,
-    splitAddress, addBusinessDays, fmtDate, fmtDateTime, fmtLooseDate, prefillFromJob, pdfValues, missingForSigning, sectionMissing,
+    splitAddress, addBusinessDays, fmtDate, fmtDateTime, fmtLooseDate, prefillFromJob, pdfValues, missingForSigning, sectionMissing, isAuthOnly,
     SYNC_FIELDS, syncNorm, fillPacketFromJob, fillJobFromPacket, syncMismatches };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   root.crmPacket = api;
@@ -393,6 +403,13 @@
 .pk-file .pk-fn{flex:1;min-width:0;font-size:12px;font-weight:600;color:var(--brand);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pk-file button{background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px;padding:6px}
 .pk-note{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px}
+.pk-scope{margin:0 0 12px}
+.pk-scope .pk-seg{display:flex;width:100%}
+.pk-scope .pk-seg button{flex:1;min-height:40px;padding:8px 10px}
+.pk-scope p{margin:7px 2px 0;font-size:12px;line-height:1.45;color:var(--muted)}
+.pk-scope-done{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:11px 14px;border:1px solid rgba(242,196,107,.4);border-radius:11px;background:rgba(242,196,107,.08);font-size:12.5px;line-height:1.45;color:var(--text)}
+.pk-scope-done span{flex:1;min-width:180px}
+.pk-scope-done button{flex:none;border:1px solid var(--border);border-radius:9px;background:#1E253A;color:#fff;font-family:inherit;font-size:12.5px;font-weight:600;padding:9px 12px;min-height:38px;cursor:pointer}
 @media (max-width:640px){.pk-grid:not(.pk-keep2),.pk-grid3{grid-template-columns:1fr}}
 .pk-q>span:first-child{flex:1;min-width:0;line-height:1.35}
 
@@ -882,12 +899,19 @@
      DOC spec: { key, title, aria, heading, consent, disclosure, pages:[{title, caption, reviewTitle,
              review(st)}], coowner, cancelDays, build(fields, sigs, meta), sigs(r, repSig), spots(),
              tasks(st, remote), kicker(t), term(t, fields), signHeading, signCopy(fields, st),
-             signButton, reuse:{kicker, heading, copy, button}, autos(st, today), fileName } */
+             signButton, reuse:{kicker, heading, copy, button}, autos(st, today), fileName,
+             word (optional: how sentences name it), variant(fields) (optional: -> another DOC spec
+             to use instead for these answers, e.g. the packet's authorization-only version) } */
   function openSigningFlow(opts) {
     injectStyles();
-    const doc = opts.doc || PACKET_DOC;
     const fields = opts.fields || {};
+    const doc0 = opts.doc || PACKET_DOC;
+    // e.g. the Claim Packet becomes just the authorization page when fields.auth_only is set
+    const doc = (doc0.variant && doc0.variant(fields)) || doc0;
     const remote = opts.mode === 'remote';
+    // how sentences name the document: unsigned ("your agreement") and signed ("signed packet")
+    const wordDoc = doc.word || (doc.key === 'packet' ? 'agreement' : doc.title.toLowerCase());
+    const wordSigned = doc.word || (doc.key === 'packet' ? 'packet' : doc.title.toLowerCase());
     const st = {
       phase: 'welcome', consentAt: null, showDisclosure: false,
       homeownerName: (fields.name || fields.customer || '').split(/\s*(?:&|\band\b|,)\s*/)[0] || fields.name || fields.customer || '',
@@ -967,7 +991,7 @@
           <div class="pkd-thumbs">
             ${doc.pages.map((p, i) => `<figure><div class="pkd-thumb" data-thumb="${i + 1}"></div><figcaption><b>${esc(p.title)}</b><span>${esc(p.caption)}</span></figcaption></figure>`).join('')}
           </div>
-          <div class="pkd-counts"><div><b>${nPages}</b>page${nPages === 1 ? '' : 's'} to read</div><div><b>${c.initials}</b>initial${c.initials === 1 ? '' : 's'}</div><div><b>${c.total - c.initials}</b>signature${c.total - c.initials === 1 ? '' : 's'}</div></div>
+          <div class="pkd-counts"><div><b>${nPages}</b>page${nPages === 1 ? '' : 's'} to read</div>${c.initials ? `<div><b>${c.initials}</b>initial${c.initials === 1 ? '' : 's'}</div>` : ''}<div><b>${c.total - c.initials}</b>signature${c.total - c.initials === 1 ? '' : 's'}</div></div>
           <div class="pks-card">
             <div style="font-weight:600;font-size:14px;margin-bottom:8px">Signing electronically</div>
             <label class="pks-check" style="border:0;padding:0;margin:0"><input type="checkbox" data-consent ${st.consentAt ? 'checked' : ''}><span>${esc(doc.consent)}</span></label>
@@ -997,7 +1021,7 @@
       ov.innerHTML = `<div class="pks-top"><b data-title>${esc(doc.pages[0].title)}</b><span style="display:flex;gap:8px;align-items:center">${remote ? '' : '<button type="button" class="pkd-toplink" data-act="cancel" aria-label="Stop signing">✕</button>'}<button type="button" class="pkd-toplink" data-act="pdf">Open as PDF</button></span></div>
         <div class="pkd-prog"><div class="t"><i data-bar></i></div><span data-count></span>
           <button type="button" class="pkd-zoom" data-act="zoom" aria-label="Zoom">Zoom ${st.zoom === 1 ? '+' : '−'}</button></div>
-        <div class="pkd-scroll" data-scroll><div class="pkd-loading">Loading your ${esc(doc.key === 'packet' ? 'agreement' : doc.title.toLowerCase())}…</div></div>
+        <div class="pkd-scroll" data-scroll><div class="pkd-loading">Loading your ${esc(wordDoc)}…</div></div>
         <div class="pkd-sheet" data-sheet></div>`;
       ov.querySelectorAll('.pks-top [data-act], .pkd-prog [data-act]').forEach(b => b.addEventListener('click', () => act(b.dataset.act)));
       const sc = ov.querySelector('[data-scroll]');
@@ -1122,7 +1146,7 @@
       } else if (!t) {
         const c = counts();
         sh.innerHTML = grab + `<div class="pkd-in">
-          <p class="pkd-p">This is your actual ${esc(doc.key === 'packet' ? 'agreement' : doc.title.toLowerCase())}, filled in. Scroll to read ${nPages === 1 ? 'the page' : 'all ' + nPages + ' pages'}${st.zoom === 1 ? ' (tap Zoom to enlarge)' : ''}. The <b>${c.total - c.done} yellow spots</b> are where you initial or sign.</p>
+          <p class="pkd-p">This is your actual ${esc(wordDoc)}, filled in. Scroll to read ${nPages === 1 ? 'the page' : 'all ' + nPages + ' pages'}${st.zoom === 1 ? ' (tap Zoom to enlarge)' : ''}. ${c.total - c.done === 1 ? 'The <b>yellow spot</b> is' : `The <b>${c.total - c.done} yellow spots</b> are`} where you ${c.initials ? 'initial or sign' : 'sign'}.</p>
           <button type="button" class="pks-b go" style="width:100%" data-act="begin">${c.done ? 'Continue' : 'Start: first ' + ((nextTask() || {}).kind === 'initial' ? 'initial' : 'signature')}</button></div>`;
       } else if (t.kind === 'initial') {
         const term = doc.term(t, fields);
@@ -1224,8 +1248,8 @@
       const c = counts();
       ov.innerHTML = `<div class="pks-top"><b>Review &amp; ${remote ? 'submit' : 'save'}</b><span>${c.total} of ${c.total} done</span></div>
         <div class="pks-body">
-          <h2>Check your signed ${esc(doc.key === 'packet' ? 'packet' : doc.title.toLowerCase())}</h2>
-          <p class="pks-sub">This is exactly what will be saved. Tap a page to look closer.</p>
+          <h2>Check your signed ${esc(wordSigned)}</h2>
+          <p class="pks-sub">This is exactly what will be saved. Tap ${nPages === 1 ? 'the' : 'a'} page to look closer.</p>
           <div class="pkd-thumbs big">
             ${doc.pages.map((p, i) => `<figure><button type="button" class="pkd-thumb" data-open="${i + 1}" aria-label="Open signed page ${i + 1}"></button><figcaption><b>${esc(p.reviewTitle || p.title)}</b><span class="ok">${esc(p.review(st))}</span></figcaption></figure>`).join('')}
           </div>
@@ -1236,7 +1260,7 @@
           </div>
         </div>
         <div class="pks-foot"><div style="flex-direction:column">
-          <button type="button" class="pks-b go" style="flex:none;width:100%" data-act="submit">${remote ? 'Submit signed ' + esc(doc.key === 'packet' ? 'packet' : doc.title.toLowerCase()) : 'Finish & save'}</button>
+          <button type="button" class="pks-b go" style="flex:none;width:100%" data-act="submit">${remote ? 'Submit signed ' + esc(wordSigned) : 'Finish & save'}</button>
           <button type="button" class="pks-b" style="flex:none;width:100%;height:46px" data-act="back-doc">Go back and change something</button></div></div>`;
       ov.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => act(b.dataset.act)));
       const em = ov.querySelector('[data-copyemail]');
@@ -1265,7 +1289,7 @@
     async function runFinish() {
       st.phase = 'finish';
       ov.innerHTML = `<div class="pks-top"><b>StormShield Pro Roofing · ${esc(doc.title)}</b><span>Finishing</span></div>
-        <div class="pks-body"><div class="pks-ok" data-done>Saving the signed ${esc(doc.key === 'packet' ? 'packet' : doc.title.toLowerCase())}…</div></div>`;
+        <div class="pks-body"><div class="pks-ok" data-done>Saving the signed ${esc(wordSigned)}…</div></div>`;
       const box2 = () => ov.querySelector('[data-done]');
       try {
         const out = await opts.onFinish(result());
@@ -1286,7 +1310,7 @@
         console.error('[sign] finish failed', e);
         const b = box2(); if (!b) return;
         b.style.background = '#FDECEC'; b.style.color = '#8A1C1C';
-        b.innerHTML = esc(e && e.userMessage ? e.userMessage : 'Could not save the signed ' + (doc.key === 'packet' ? 'packet' : doc.title.toLowerCase()) + '. Check your connection and try again.') + ' <button type="button" class="pks-link" data-retry>Try again</button>';
+        b.innerHTML = esc(e && e.userMessage ? e.userMessage : 'Could not save the signed ' + wordSigned + '. Check your connection and try again.') + ' <button type="button" class="pks-link" data-retry>Try again</button>';
         b.querySelector('[data-retry]').onclick = runFinish;
       }
     }
@@ -1334,10 +1358,15 @@
        finalize(fields, r, ctx) -> { finalBytes, hash, cancelBy }
        signedFileName(fields, signedAt), fileName (download name), what (text: what gets signed)
        linkMessage(contact, repName, url)
-       extraMenu(j, kind) -> extra ••• menu items (optional) */
+       extraMenu(j, kind) -> extra ••• menu items (optional)
+       variant(j)   optional -> a copy of the adapter to use for this job instead (same key and
+                    files; its own label / noun / longName / what / doc / messages). The packet
+                    uses it for "Authorization only". A variant may also set repSigns:false (the
+                    rep doesn't sign this document) and emailBody (extra fields for packet-email). */
   function makeSignable(A) {
     const linkCache = new Map();          // job id -> packet_links rows (newest first); not saved with the job
     const trkId = 'pk-trk-' + A.key;
+    const AV = j => (A.variant && j && A.variant(j)) || A;
 
     // Which saved file is the signed document; everything else (paper scans, earlier copies) is "extra".
     function fileSplit(j, p) {
@@ -1363,7 +1392,7 @@
           ? [['Sent', link && link.created_at], ['Opened', link && (link.viewed_at || link.signed_at)], ['Signed', s.at]]
           : s.method === 'paper' ? [['Signed on paper', null], ['Uploaded', s.at]]
           : [['Filled out', null], ['Signed in person', s.at]];
-        return { kind: 'done', color: '#34D399', bg: 'rgba(52,211,153,.14)', icon: ICON.check, title: A.label + ' signed',
+        return { kind: 'done', color: '#34D399', bg: 'rgba(52,211,153,.14)', icon: ICON.check, title: AV(j).label + ' signed',
           sub: [names, s.at ? shortDay(s.at) : ''].filter(Boolean).join(' · '), steps: steps.map(x => [x[0], x[1], true]) };
       }
       const after = p.restartedAt ? new Date(p.restartedAt) : null;
@@ -1504,7 +1533,7 @@
         if (a === 'sendcopy') {
           if (!rec.path) { say('This file isn’t synced yet'); return; }
           const s = p.signed || {};
-          const to = (root.prompt('Email the signed ' + A.noun + ' to:', A.contact(j).email || s.emailedTo || '') || '').trim();
+          const to = (root.prompt('Email the signed ' + AV(j).noun + ' to:', A.contact(j).email || s.emailedTo || '') || '').trim();
           if (!to) return;
           if (!EMAIL_RE.test(to)) { say('That email address doesn’t look right'); return; }
           b.disabled = true; say('Sending…');
@@ -1516,10 +1545,11 @@
     }
 
     // Status card + collapsible form, the same shell for every document.
-    // o: { formTitle, lockedTitle, badgeHtml, formHtml, open }
+    // o: { formTitle, lockedTitle, badgeHtml, formHtml, open, topHtml (above the status card), afterHtml }
     function shellHtml(j, p, o) {
       const signed = p.status === 'signed';
       return `<div class="pk-wrap${signed ? ' pk-locked' : ''}">
+        ${o.topHtml || ''}
         <div class="pk-trk" id="${trkId}" data-job="${esc(j.id)}">${trackerHtml(j, p)}</div>
         <button type="button" class="pk-formbar" data-pkform aria-expanded="${!!o.open}">${ICON.doc}<span class="pk-fb-t">${signed ? esc(o.lockedTitle) : esc(o.formTitle)}</span>
           ${signed ? '<span class="pk-badge lock">Locked</span>' : o.badgeHtml}
@@ -1532,9 +1562,10 @@
     async function preview(jobId) {
       const j = jobById(jobId); if (!j) return;
       A.state(j);
-      say('Preparing ' + A.noun + '…');
-      try { openBlob(await A.doc.build(A.fields(j), {}, {}), A.doc.fileName); }
-      catch (e) { console.error('[sign] preview failed', e); say('Could not build the ' + A.noun + ' PDF'); }
+      const V = AV(j);
+      say('Preparing ' + V.noun + '…');
+      try { openBlob(await V.doc.build(A.fields(j), {}, {}), V.doc.fileName); }
+      catch (e) { console.error('[sign] preview failed', e); say('Could not build the ' + V.noun + ' PDF'); }
     }
 
     // In person, on the rep's phone or tablet.
@@ -1546,17 +1577,18 @@
       if (!root.PDFLib) { say('PDF library still loading — try again in a moment'); return; }
       if (A.warm) A.warm();
       const fields = A.fields(j);
+      const V = AV(j);
       openSigningFlow({
-        doc: A.doc, fields, mode: 'in_person', repName: me(),
+        doc: V.doc, fields, mode: 'in_person', repName: me(),
         onDone: rerender,
         onFinish: async r => {
           const signedAt = new Date();
-          const out = await A.finalize(fields, r, {
+          const out = await V.finalize(fields, r, {
             signedAt, device: navigator.userAgent,
             how: 'In person on a StormShield device. Each signer agreed to sign electronically, initialed where asked, and drew their own signature.',
             details: me() && me() !== r.repName ? ['Logged into the CRM as ' + me()] : []
           });
-          const fname = A.signedFileName(fields, signedAt);
+          const fname = V.signedFileName(fields, signedAt);
           const file = new File([out.finalBytes], fname, { type: 'application/pdf' });
           let rec = null;
           if (typeof root.intakeJobFile === 'function') rec = await root.intakeJobFile(file, A.fileKind, null);
@@ -1568,7 +1600,7 @@
             homeowner: { name: r.homeownerName }, coowner: r.coowner ? { name: r.coownerName } : null,
             rep: { name: r.repName, user: me() }, consentAt: r.consentAt, file: { name: rec.name, path: rec.path || null }
           };
-          if (typeof root.logActivity === 'function') root.logActivity(j, 'file', A.longName + ' signed', `${A.what} signed in person by ${r.homeownerName}${r.coowner ? ' and ' + r.coownerName : ''}.${out.cancelBy ? ' Cancellation window ends ' + fmtDate(out.cancelBy) + '.' : ''}`);
+          if (typeof root.logActivity === 'function') root.logActivity(j, 'file', V.longName + ' signed', `${V.what} signed in person by ${r.homeownerName}${r.coowner ? ' and ' + r.coownerName : ''}.${out.cancelBy ? ' Cancellation window ends ' + fmtDate(out.cancelBy) + '.' : ''}`);
           if (A.afterSigned) { try { A.afterSigned(j, p); } catch (e) { console.warn('[sign] afterSigned', e); } }
           save();
           // Email the signed PDF to the homeowner (and the office) through Zoho Mail.
@@ -1602,8 +1634,9 @@
       return invokeEmail({ kind: 'link', doc: A.key, job_id: j.id, token, to, signPage: String(url).split('?')[0] });
     }
     async function emailSigned(j, path, to, cancelBy) {
-      const r = await invokeEmail({ doc: A.key, job_id: j.id, path, to, cancelBy: cancelBy ? new Date(cancelBy).toISOString() : null });
-      if (r.ok && typeof root.logActivity === 'function') root.logActivity(j, 'file', 'Signed ' + A.longName.toLowerCase() + ' emailed', 'Sent to ' + to);
+      const V = AV(j);
+      const r = await invokeEmail(Object.assign({ doc: A.key, job_id: j.id, path, to, cancelBy: cancelBy ? new Date(cancelBy).toISOString() : null }, V.emailBody || {}));
+      if (r.ok && typeof root.logActivity === 'function') root.logActivity(j, 'file', 'Signed ' + V.longName.toLowerCase() + ' emailed', 'Sent to ' + to);
       return r;
     }
 
@@ -1631,7 +1664,7 @@
         p.status = 'signed';
         p.signed = Object.assign({ method: 'remote', at: signedLink.signed_at }, sm, { linkId: signedLink.id });
         changed = true;
-        if (typeof root.logActivity === 'function') root.logActivity(j, 'file', A.longName + ' signed', `Signed remotely by ${(sm.homeowner && sm.homeowner.name) || 'the homeowner'}${sm.coowner ? ' and ' + sm.coowner.name : ''} through a signing link.${sm.cancelBy ? ' Cancellation window ends ' + fmtDate(new Date(sm.cancelBy)) + '.' : ''}`);
+        if (typeof root.logActivity === 'function') root.logActivity(j, 'file', AV(j).longName + ' signed', `Signed remotely by ${(sm.homeowner && sm.homeowner.name) || 'the homeowner'}${sm.coowner ? ' and ' + sm.coowner.name : ''} through a signing link.${sm.cancelBy ? ' Cancellation window ends ' + fmtDate(new Date(sm.cancelBy)) + '.' : ''}`);
         if (A.afterSigned) { try { A.afterSigned(j, p); } catch (e) { console.warn('[sign] afterSigned', e); } }
       }
       if (signedLink && db()) {
@@ -1676,9 +1709,11 @@
       if (!db() || !j._sb) { say('This job isn’t synced yet — try again in a moment'); return; }
       injectStyles();
       const ct = A.contact(j);
+      const V = AV(j);
+      const repSigns = V.repSigns !== false;   // the authorization has no representative signature
       const ov = document.createElement('div');
       ov.id = 'pkSign';
-      ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Send ' + A.noun + ' for signature');
+      ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Send ' + V.noun + ' for signature');
       document.body.appendChild(ov);
       const prevOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
@@ -1707,30 +1742,32 @@
       const step1 = () => {
         ov.innerHTML = `<div class="pks-top"><b>Send for signature</b><span>${esc(ct.name || '')}</span>${xBtn}</div>
           <div class="pks-body">
-            <h2>Your signature first</h2>
-            <p class="pks-sub">Sign as the StormShield representative. Then a private link is created for the homeowner to review, initial and sign on their own phone.</p>
+            ${repSigns ? `<h2>Your signature first</h2>
+            <p class="pks-sub">Sign as the StormShield representative. Then a private link is created for the homeowner to review, initial and sign on their own phone.</p>`
+              : `<h2>Send the ${esc(V.noun)}</h2>
+            <p class="pks-sub">${esc(V.sendCopy || 'A private link is created for the homeowner to review and sign on their own phone.')}</p>`}
             <div class="pks-fld"><label for="pks-rn">Representative name</label><input id="pks-rn" value="${esc(repName)}"></div>
-            <div class="pks-pad" data-pad="sspr"></div>
-            <div class="pks-padbar"><span>Representative signature</span><button type="button" class="pks-link" data-clear>Clear</button></div>
+            ${repSigns ? `<div class="pks-pad" data-pad="sspr"></div>
+            <div class="pks-padbar"><span>Representative signature</span><button type="button" class="pks-link" data-clear>Clear</button></div>` : ''}
             <div class="pks-fld"><label for="pks-ph">Homeowner mobile</label><input id="pks-ph" inputmode="tel" value="${esc(phone)}"></div>
             <div class="pks-fld"><label for="pks-em">Homeowner email</label><input id="pks-em" inputmode="email" value="${esc(email)}"></div>
           </div>
           <div class="pks-foot"><div><button type="button" class="pks-b" data-cancel>Cancel</button><button type="button" class="pks-b go" data-create>Create signing link</button></div></div>`;
-        const pad = makePad(ov.querySelector('[data-pad]'));
-        ov.querySelector('[data-clear]').onclick = () => pad.clear();
+        const pad = repSigns ? makePad(ov.querySelector('[data-pad]')) : null;
+        if (pad) ov.querySelector('[data-clear]').onclick = () => pad.clear();
         ov.querySelector('[data-cancel]').onclick = close;
         ov.querySelector('[data-create]').onclick = async () => {
           repName = ov.querySelector('#pks-rn').value.trim();
           phone = ov.querySelector('#pks-ph').value.trim();
           email = ov.querySelector('#pks-em').value.trim();
-          const repSig = pad.toPng();
+          const repSig = pad ? pad.toPng() : null;
           if (!repName) { say('Enter the representative name'); return; }
-          if (!repSig) { say('Please sign first'); return; }
+          if (repSigns && !repSig) { say('Please sign first'); return; }
           if (!phone && !email) { say('Enter a mobile number or email'); return; }
           const btn = ov.querySelector('[data-create]'); btn.disabled = true; btn.textContent = 'Creating…';
           try {
             const token = await createLink(repSig, null);
-            if (typeof root.logActivity === 'function') root.logActivity(j, 'file', A.longName + ' sent for signature', 'Signing link created by ' + repName + (phone || email ? ' for ' + [phone, email].filter(Boolean).join(' / ') : ''));
+            if (typeof root.logActivity === 'function') root.logActivity(j, 'file', V.longName + ' sent for signature', 'Signing link created by ' + repName + (phone || email ? ' for ' + [phone, email].filter(Boolean).join(' / ') : ''));
             save();
             step2(signUrl(token), token);
           } catch (e) {
@@ -1742,8 +1779,8 @@
       };
 
       const step2 = (url, token) => {
-        const msg = A.linkMessage(ct, repName, url);
-        const mailto = `mailto:${esc(email)}?subject=${encodeURIComponent(A.linkSubject || 'Please sign — StormShield Pro Roofing')}&body=${encodeURIComponent(msg)}`;
+        const msg = V.linkMessage(ct, repName, url);
+        const mailto = `mailto:${esc(email)}?subject=${encodeURIComponent(V.linkSubject || 'Please sign — StormShield Pro Roofing')}&body=${encodeURIComponent(msg)}`;
         ov.innerHTML = `<div class="pks-top"><b>Send for signature</b><span>${esc(ct.name || '')}</span>${xBtn}</div>
           <div class="pks-body">
             <div class="pks-ok">✓ ${opts.resendFrom ? 'New link ready — the old one no longer works. This one' : 'Link ready — it'} works for ${LINK_DAYS} days.</div>
@@ -1757,7 +1794,7 @@
             <p class="pks-legal">For security this link is shown only now. If it’s lost, cancel it and send a new one.</p>
           </div>
           <div class="pks-foot"><div><button type="button" class="pks-b go" data-close>Done</button></div></div>`;
-        const logSent = how => { if (typeof root.logContact === 'function') root.logContact(j, 'client', how, A.longName + ' signing link sent'); };
+        const logSent = how => { if (typeof root.logContact === 'function') root.logContact(j, 'client', how, V.longName + ' signing link sent'); };
         ov.querySelectorAll('[data-sent]').forEach(a => a.addEventListener('click', () => logSent(a.dataset.sent)));
         const zb = ov.querySelector('[data-zemail]');
         if (zb) zb.onclick = async () => {
@@ -1766,7 +1803,7 @@
           const note = ov.querySelector('[data-zemail-note]');
           if (r.ok) {
             zb.textContent = '✓ Emailed to ' + email;
-            if (typeof root.logContact === 'function') root.logContact(j, 'client', 'email', A.longName + ' signing link emailed to ' + email);
+            if (typeof root.logContact === 'function') root.logContact(j, 'client', 'email', V.longName + ' signing link emailed to ' + email);
           } else {
             zb.disabled = false; zb.textContent = 'Email it to ' + email;
             if (note) note.innerHTML = (r.notConfigured ? 'Office email isn’t set up yet. ' : 'Couldn’t send: ' + esc(r.error || 'try again') + '. ')
@@ -1789,16 +1826,16 @@
             .select('id,status,rep_name,rep_sig,rep_signed_at,sent_to').eq('id', opts.resendFrom).maybeSingle();
           if (error) throw error;
           if (!old || old.status === 'signed') { say('That link was already signed'); close(); return; }
-          if (!old.rep_sig) { say('Please sign again to send a new link'); step1(); return; }
+          if (repSigns && !old.rep_sig) { say('Please sign again to send a new link'); step1(); return; }
           repName = old.rep_name || repName;
           String(old.sent_to || '').split(' / ').forEach(x => {
             x = x.trim(); if (!x) return;
             if (x.indexOf('@') > 0) { if (!email) email = x; } else if (!phone) phone = x;
           });
           if (!phone && !email) { say('Add the homeowner’s mobile or email first'); step1(); return; }
-          const token = await createLink(old.rep_sig, old.rep_signed_at);
+          const token = await createLink(repSigns ? old.rep_sig : null, old.rep_signed_at);
           await db().from('packet_links').update({ status: 'void' }).eq('id', old.id).neq('status', 'signed');
-          if (typeof root.logActivity === 'function') root.logActivity(j, 'file', A.longName + ' signing link resent', 'New signing link created by ' + (me() || repName) + ' for ' + [phone, email].filter(Boolean).join(' / ') + '; the previous link was cancelled');
+          if (typeof root.logActivity === 'function') root.logActivity(j, 'file', V.longName + ' signing link resent', 'New signing link created by ' + (me() || repName) + ' for ' + [phone, email].filter(Boolean).join(' / ') + '; the previous link was cancelled');
           save();
           step2(signUrl(token), token);
         } catch (e) {
@@ -1818,6 +1855,7 @@
       const j = jobById(jobId); if (!j) return;
       const files = Array.from(fileList || []); if (!files.length) return;
       const p = A.state(j);
+      const V = AV(j);
       // e.g. the contract reads its amounts off the paper, alongside the upload
       if (A.beforeUpload) { try { A.beforeUpload(j, files); } catch (e) { console.warn('[sign] beforeUpload', e); } }
       try {
@@ -1827,34 +1865,38 @@
         if (p.status !== 'signed') {
           const now = new Date();
           p.status = 'signed';
-          p.signed = { method: 'paper', at: now.toISOString(), cancelBy: A.doc.cancelDays ? addBusinessDays(now, A.doc.cancelDays).toISOString() : null, rep: { name: me(), user: me() } };
+          p.signed = { method: 'paper', at: now.toISOString(), cancelBy: V.doc.cancelDays ? addBusinessDays(now, V.doc.cancelDays).toISOString() : null, rep: { name: me(), user: me() } };
           if (A.afterSigned) { try { A.afterSigned(j, p); } catch (e) { console.warn('[sign] afterSigned', e); } }
         }
-        if (typeof root.logActivity === 'function') root.logActivity(j, 'file', A.longName + ' uploaded', 'Signed paper copy uploaded');
-        save(); say('Signed ' + A.noun + ' uploaded'); rerender();
+        if (typeof root.logActivity === 'function') root.logActivity(j, 'file', V.longName + ' uploaded', 'Signed paper copy uploaded');
+        save(); say('Signed ' + V.noun + ' uploaded'); rerender();
       } catch (e) { console.error('[sign] upload failed', e); say('Upload failed — try again'); }
     }
 
     async function deleteFile(jobId, i) {
       const j = jobById(jobId); if (!j) return;
       const files = A.files(j);
-      if (!root.confirm('Delete this signed ' + A.noun + ' file?')) return;
+      if (!root.confirm('Delete this signed ' + AV(j).noun + ' file?')) return;
       const f = files[i];
       try { if (f && root.deleteJobFile) await root.deleteJobFile(f); } catch (e) { console.warn('[sign] delete failed', e); }
       files.splice(i, 1);
       save(); rerender();
     }
 
-    function startOver(jobId) {
-      const j = jobById(jobId); if (!j) return;
-      if (!root.confirm('Start a new ' + A.noun + '? The signed copy stays in the job; answers carry over so you can edit them.')) return;
+    // o: { confirm: text to ask instead, before(p): change the fresh draft before it is saved }
+    function startOver(jobId, o) {
+      o = o || {};
+      const j = jobById(jobId); if (!j) return false;
+      if (!root.confirm(o.confirm || 'Start a new ' + A.noun + '? The signed copy stays in the job; answers carry over so you can edit them.')) return false;
       const p = A.state(j);
       const hist = p.history || [];
       if (p.signed && !hist.some(h => h && h.at === p.signed.at)) hist.push(p.signed);
       p.history = hist;
       p.status = 'draft'; p.signed = null;
       p.restartedAt = new Date().toISOString();
+      if (o.before) o.before(p);
       save(); rerender();
+      return true;
     }
 
     return { trackerHtml, renderTracker, wirePanel, shellHtml, preview, startSigning, sendForSignature, resendLink, voidLink,
@@ -1872,6 +1914,15 @@
     'Let us know at 832-910-7735 if your phone number or email changes.'
   ];
 
+  const AUTH_VERSION = 'SSPR Third-Party Authorization · ver. 11/2026';
+  const AUTH_CONSENT = 'I agree to use electronic records and signatures for this Third-Party Authorization. My electronic signature has the same effect as signing on paper. I can get a paper copy free, and withdraw this consent, by calling 832-910-7735.';
+  const AUTH_DISCLOSURE = [
+    'You can get this authorization on paper instead, at no charge. Ask your StormShield representative or call 832-910-7735.',
+    'You can withdraw this consent any time before you finish signing. After that, ask us and we will give you paper copies.',
+    'This consent covers only this Third-Party Authorization.',
+    DISCLOSURE[3], DISCLOSURE[4]
+  ];
+
   /* ---------------------------------------------------------------- PDF building */
   let _templateBytes = null;
   // The server passes the template in directly (no fetch from the website).
@@ -1885,7 +1936,8 @@
   }
 
   // sigs: { initials, homeowner, coowner, sspr, tpa1, tpa2 } — PNG data URLs
-  async function buildPdf(fields, sigs, meta) {
+  // only: 'auth' keeps just the Third-Party Authorization page (see buildAuthPdf)
+  async function buildPdf(fields, sigs, meta, only) {
     if (!root.PDFLib) throw new Error('PDF library not loaded yet');
     const { PDFDocument } = root.PDFLib;
     const pdf = await PDFDocument.load(await loadTemplate());
@@ -1898,11 +1950,13 @@
     meta = meta || {};
     const setT = (k, val) => { if (!val) return; try { form.getTextField(k).setText(String(val)); } catch (e) {} };
     const day = meta.signedAt ? fmtDate(meta.signedAt) : '';
-    if (sigs.homeowner) { setT('homeowner_date', day); setT('tpa_insured1_date', day); }
-    if (sigs.coowner) { setT('coowner_date', day); setT('tpa_insured2_date', day); }
+    if (sigs.homeowner) setT('homeowner_date', day);
+    if (sigs.coowner) setT('coowner_date', day);
+    if (sigs.homeowner || sigs.tpa1) setT('tpa_insured1_date', day);
+    if (sigs.coowner || sigs.tpa2) setT('tpa_insured2_date', day);
     if (sigs.sspr) setT('sspr_date', day);
     if (meta.homeownerName) setT('tpa_insured1_printed_name', meta.homeownerName);
-    if (meta.coownerName && sigs.coowner) setT('tpa_insured2_printed_name', meta.coownerName);
+    if (meta.coownerName && (sigs.coowner || sigs.tpa2)) setT('tpa_insured2_printed_name', meta.coownerName);
 
     const plan = [];
     for (let i = 1; i <= KEY_TERMS.length; i++) plan.push(['key_initial_' + i, sigs.initials, { center: true, extraH: 4 }]);
@@ -1913,8 +1967,18 @@
     plan.push(['tpa_sig_insured1', sigs.tpa1, { extraH: 2 }]);
     plan.push(['tpa_sig_insured2', sigs.tpa2, { extraH: 2 }]);
     await drawInk(pdf, plan);
-    return pdf.save();
+    if (only !== 'auth') return pdf.save();
+    // Authorization only: a new one-page PDF holding just the (filled, flattened) authorization
+    // page, so nothing of the contingency agreement is in the file.
+    const { rgb } = root.PDFLib;
+    const out = await PDFDocument.create();
+    const [pg] = await out.copyPages(pdf, [AUTH_PAGE]);
+    out.addPage(pg);
+    if (rgb) pg.drawRectangle({ x: 528, y: 11, width: 52, height: 14, color: rgb(1, 1, 1) });   // hides "Page 2 of 2"
+    return out.save();
   }
+  const AUTH_PAGE = 1;                  // the authorization is the template's second page
+  function buildAuthPdf(fields, sigs, meta) { return buildPdf(fields, sigs, meta, 'auth'); }
 
   // Where each initial / signature / auto-filled value sits on the template (PDF points).
   const SPOT_FIELDS = ['key_initial_1', 'key_initial_2', 'key_initial_3', 'key_initial_4', 'key_initial_5', 'deductible_initials',
@@ -1928,6 +1992,14 @@
     return _spots;
   }
 
+  // The authorization's own spots, on its one-page PDF.
+  const AUTH_SPOTS = ['tpa_sig_insured1', 'tpa_insured1_printed_name', 'tpa_insured1_date', 'tpa_sig_insured2', 'tpa_insured2_printed_name', 'tpa_insured2_date'];
+  async function authSpots() {
+    const all = await templateSpots(), out = {};
+    AUTH_SPOTS.forEach(k => { if (all[k]) out[k] = Object.assign({}, all[k], { page: 0 }); });
+    return out;
+  }
+
   // The signatures the finished PDF needs, from a signing-flow result.
   function packetSigs(r, repSig) {
     return {
@@ -1937,9 +2009,40 @@
     };
   }
 
+  // Authorization only: the insured(s) sign the authorization page directly; nobody initials
+  // and the representative doesn't sign.
+  function authSigs(r) {
+    return { tpa1: r.sig.homeowner || null, tpa2: r.coowner ? (r.sig.coowner || null) : null };
+  }
+
+  // The finished authorization-only PDF (authorization page + record page). No cancellation
+  // window: that belongs to the contingency agreement, which isn't part of this document.
+  async function finalizeAuthSigned(fields, r, ctx) {
+    const signedAt = ctx.signedAt || new Date();
+    const sigs = authSigs(r);
+    const signedBytes = await buildAuthPdf(fields, sigs, { signedAt, homeownerName: r.homeownerName, coownerName: r.coownerName });
+    const hash = await sha256Hex(signedBytes);
+    const signers = [{ role: 'Named insured', name: r.homeownerName, at: fmtDateTime(r.at.homeowner) }];
+    if (sigs.tpa2) signers.push({ role: 'Named insured (co-owner)', name: r.coownerName, at: fmtDateTime(r.at.coowner) });
+    const repName = r.repName || ctx.repName || '';
+    // "initialed where asked" and the representative's signature don't apply to this page
+    const notHere = d => !/^Representative signed /.test(d);
+    const finalBytes = await addAuditPage(signedBytes, {
+      title: 'StormShield Pro Roofing — Third-Party Authorization',
+      version: AUTH_VERSION + ' · Third-Party Authorization only (no contingency agreement was signed)',
+      pagesLabel: 'page 1',
+      property: [fields.street, fields.city_state, fields.zip].filter(Boolean).join(', '),
+      signers, how: String(ctx.how || '').replace(', initialed where asked,', ''), device: ctx.device || '', rep: repName,
+      details: (r.reviewedAt ? ['Signed on the filled-in page shown on screen; reviewed the completed, signed page ' + fmtDateTime(r.reviewedAt) + ' before submitting'] : []).concat((ctx.details || []).filter(notHere)),
+      consent: AUTH_CONSENT, consentAt: fmtDateTime(r.consentAt), hash
+    });
+    return { finalBytes, hash, cancelBy: null, sigs, authOnly: true };
+  }
+
   // Turn a finished signing session into the final PDF (pages 1–2 + record page).
   // r: result of openSigningFlow; ctx: { signedAt, how, details, device, repName, repSig }
   async function finalizeSigned(fields, r, ctx) {
+    if (isAuthOnly(fields)) return finalizeAuthSigned(fields, r, ctx);
     const signedAt = ctx.signedAt || new Date();
     const cancelBy = addBusinessDays(signedAt, CANCEL_BUSINESS_DAYS);
     const sigs = packetSigs(r, ctx.repSig || null);
@@ -1959,8 +2062,33 @@
     return { finalBytes, hash, cancelBy, sigs };
   }
 
+  // What the signing screens show when only the authorization is being signed.
+  const authInsurer = fields => fields.insurance_company || 'your insurance company';
+  const AUTH_DOC = {
+    key: 'authorization', word: 'authorization', title: 'Third-Party Authorization', aria: 'Sign third-party authorization',
+    heading: 'Your insurance authorization is ready to sign',
+    consent: AUTH_CONSENT, disclosure: AUTH_DISCLOSURE,
+    pages: [{ title: 'Third-Party Authorization', caption: 'Page 1', reviewTitle: 'Authorization', review: () => 'Signed' }],
+    coowner: true, cancelDays: 0,
+    fileName: 'StormShield Third-Party Authorization.pdf',
+    build: buildAuthPdf, sigs: authSigs, spots: authSpots,
+    tasks: () => [{ id: 'sign', kind: 'sign', field: 'tpa_sig_insured1', coField: 'tpa_sig_insured2' }],
+    kicker: () => '', term: () => ['', ''],
+    signHeading: 'Sign the authorization',
+    signCopy: fields => `This lets ${esc(authInsurer(fields))} discuss your claim with StormShield Pro Roofing and its staff. StormShield is not a public adjuster and won’t negotiate or settle your claim. It stays in effect until you revoke it in writing. <b>This is not a contract</b> — it doesn’t commit you to any work.`,
+    signButton: 'Sign the authorization',
+    reuse: { heading: () => '', copy: '', button: '' },
+    autos: (st, today) => {
+      const out = [];
+      if (st.sig.homeowner) { out.push(['tpa_insured1_printed_name', st.homeownerName]); out.push(['tpa_insured1_date', today]); }
+      if (st.coowner && st.sig.coowner) { out.push(['tpa_insured2_printed_name', st.coownerName]); out.push(['tpa_insured2_date', today]); }
+      return out;
+    }
+  };
+
   // What the signing screens show for the packet.
   const PACKET_DOC = {
+    variant: fields => isAuthOnly(fields) ? AUTH_DOC : null,
     key: 'packet', title: 'Claim Packet', aria: 'Sign claim packet',
     heading: 'Your claim paperwork is ready to sign',
     consent: CONSENT, disclosure: DISCLOSURE,
@@ -2023,6 +2151,27 @@
       return `Hi ${first}, this is ${repName || 'your rep'} with StormShield Pro Roofing. Please review and sign your claim paperwork for ${ct.street || 'your property'} here (about 2 minutes): ${url}\nQuestions? Call 832-910-7735.`;
     }
   };
+  // "Authorization only": the same packet (same job files, links and answers), but only the
+  // Third-Party Authorization is filled, signed and sent.
+  const PACKET_AUTH = Object.assign({}, PACKET, {
+    label: 'Authorization', noun: 'authorization', longName: 'Third-party authorization', what: 'Third-Party Authorization (no contingency agreement)',
+    doc: AUTH_DOC, repSigns: false, emailBody: { auth_only: true },
+    sendCopy: 'A private link is created for the homeowner to review and sign the authorization on their own phone. The contingency agreement is not included.',
+    fileName: 'StormShield Third-Party Authorization (signed).pdf',
+    signedFileName: (f, at) => `${cleanName(f.name) || 'Homeowner'} - ${cleanName(f.street) || 'Property'} - Authorization (signed) - ${fileDay(at)}.pdf`,
+    linkSubject: 'Your StormShield insurance authorization — please sign',
+    linkMessage: (ct, repName, url) => {
+      const first = String(ct.name || '').trim().split(/\s+/)[0] || 'there';
+      return `Hi ${first}, this is ${repName || 'your rep'} with StormShield Pro Roofing. Please review and sign the insurance authorization for ${ct.street || 'your property'} here (about 1 minute): ${url}\nIt only lets your insurance company talk with us about your claim. Questions? Call 832-910-7735.`;
+    }
+  });
+  // What was signed decides once it's signed (a link may have been signed after the switch moved).
+  function packetAuthOnly(j) {
+    const p = ensurePacket(j);
+    if (p.status === 'signed' && p.signed && typeof p.signed.authOnly === 'boolean') return p.signed.authOnly;
+    return isAuthOnly(p.fields);
+  }
+  PACKET.variant = j => packetAuthOnly(j) ? PACKET_AUTH : null;
   const PK = makeSignable(PACKET);
 
   /* ---------------------------------------------------------------- packet ↔ job: mismatch notes */
@@ -2062,6 +2211,7 @@
     const p = ensurePacket(j);
     const f = p.fields;
     const signed = p.status === 'signed';
+    const authOnly = packetAuthOnly(j);
     // Packet ↔ job details: fill whatever is empty on either side
     if (fillPacketFromJob(j).length + fillJobFromPacket(j).length) save();
     const dis = signed ? 'disabled' : '';
@@ -2104,7 +2254,7 @@
         ${txt('email', 'E-mail', { full: true, type: 'email' })}
       </div></div>
 
-      <div class="pk-sec"><h4>Project information${badge('project')}</h4>
+      ${authOnly ? '' : `<div class="pk-sec"><h4>Project information${badge('project')}</h4>
         ${yn('changed_insurance', 'Changed insurance companies in the last 12 months?')}
         <div class="pk-grid pk-follow" data-pkfollow="changed_insurance" ${f.changed_insurance === 'yes' ? '' : 'hidden'}>${txt('prior_insurance', 'Prior insurance co.', { full: true })}</div>
         ${yn('prior_claim', 'Ever paid by homeowner’s insurance, or a claim under the deductible?')}
@@ -2125,33 +2275,54 @@
       </div>
       <div class="pk-sec"><h4>Interior<span class="pk-badge opt">Optional</span></h4>
         ${item('int_ceiling_stains', 'Ceiling stains', '# rooms')}${item('int_sheetrock', 'Sheetrock damage', '# rooms')}${item('int_other', 'Other', 'Describe')}
-      </div>
+      </div>`}
 
       <div class="pk-sec"><h4>Insurance &amp; claim${badge('insurance')}</h4><div class="pk-grid">
         ${txt('insurance_company', 'Insurance company')}${txt('policy_number', 'Policy #')}
         ${txt('claim_number', 'Claim #', { ph: 'Can be left blank' })}${dateFld('date_of_loss', 'Date of loss', { chips: stormChips(), head: stormChips().length ? 'Recent storms' : '' })}
+        ${authOnly ? txt('adjuster', 'Adjuster', { ph: 'If assigned' }) : `
         ${dateFld('date_claim_filed', 'Date claim filed', { chips: [['today', 'Today'], ['yesterday', 'Yesterday'], ['text:Not filed yet', 'Not filed yet']] })}
         ${dateFld('appointment', 'Adjuster appointment', { time: true, chips: [['tmr:9:00 AM', 'Tomorrow · 9:00 AM'], ['tmr:1:00 PM', 'Tomorrow · 1:00 PM'], ['text:TBD', 'TBD']] })}
         ${txt('adjuster', 'Adjuster')}${txt('adjuster_phone', 'Adjuster phone', { type: 'tel' })}
         ${txt('deductible', 'Deductible ($)', { type: 'decimal' })}
         <div class="pk-fld"><label>Policy type</label><div class="pk-yn">${chip('policy_acv', 'ACV')}${chip('policy_rcv', 'RCV')}</div></div>
         <div class="pk-fld"><label>Mortgage</label><div class="pk-yn">${chip('existing_mortgage', 'Existing mortgage')}${chip('own_outright', 'Own')}</div></div>
-        ${txt('mortgage_company', 'Mortgage company')}
+        ${txt('mortgage_company', 'Mortgage company')}`}
       </div></div>
-      ${signed ? '' : '<p class="pk-note">Answers save automatically.</p>'}`;
+      ${signed ? '' : `<p class="pk-note">Answers save automatically.${authOnly ? ' Only what prints on the authorization is shown; the rest of the packet’s answers are kept.' : ''}</p>`}`;
+
+    // What gets signed: the whole packet, or (when the homeowner won't sign the contingency
+    // agreement) only the insurance authorization.
+    const topHtml = signed
+      ? (authOnly ? `<div class="pk-scope-done"><span><b>Authorization only.</b> The contingency agreement isn’t signed yet.</span><button type="button" data-pkfull>Get contingency signed</button></div>` : '')
+      : `<div class="pk-scope"><div class="pk-seg" role="group" aria-label="What the homeowner signs">
+          <button type="button" class="${authOnly ? '' : 'on'}" data-pkscope="full" aria-pressed="${!authOnly}">Full packet</button>
+          <button type="button" class="${authOnly ? 'on' : ''}" data-pkscope="auth" aria-pressed="${authOnly}">Authorization only</button></div>
+          <p>${authOnly ? 'Only the insurance authorization is signed and sent — no contingency agreement, no initials.' : 'Contingency agreement + insurance authorization.'}</p></div>`;
 
     const total = Object.values(miss).reduce((n, a) => n + a.length, 0);
     const isOpen = formOpen[j.id] !== undefined ? formOpen[j.id] : false;   // starts closed; tap the bar to open
     panel.__pkJob = j.id;
     panel.dataset.pkdoc = 'packet';
     panel.innerHTML = PK.shellHtml(j, p, {
-      formTitle: 'Fill out authorization', lockedTitle: 'Authorization answers', open: isOpen, formHtml,
+      formTitle: 'Fill out authorization', lockedTitle: 'Authorization answers', open: isOpen, formHtml, topHtml,
       badgeHtml: `<span class="pk-badge ${total ? 'need' : 'ok'}" data-pktotal>${total ? total + ' missing' : 'All filled'}</span>`
     });
 
     PK.wirePanel(panel);
     PK.renderLinks(j).catch(e => console.warn('[packet] links', e));
     renderSyncNotes(panel, j);
+    panel.querySelectorAll('[data-pkscope]').forEach(b => b.addEventListener('click', () => {
+      const want = b.dataset.pkscope === 'auth';
+      if (p.status === 'signed' || isAuthOnly(f) === want) return;
+      f.auth_only = want; p.updatedAt = new Date().toISOString();
+      save(); rerender();
+    }));
+    const fullBtn = panel.querySelector('[data-pkfull]');
+    if (fullBtn) fullBtn.addEventListener('click', () => PK.startOver(j.id, {
+      confirm: 'Start a full packet so the homeowner can sign the contingency agreement? The signed authorization stays in the job; answers carry over.',
+      before: np => { if (np.fields) np.fields.auth_only = false; }
+    }));
     // Leaving a box: copy what was typed into any EMPTY job detail, and refresh the notes
     panel.addEventListener('focusout', () => setTimeout(() => {
       if (!panel.isConnected || panel.__pkJob !== j.id) return;
