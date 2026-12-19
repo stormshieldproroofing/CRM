@@ -11,8 +11,8 @@ import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 // use) and the PDF templates are loaded from the GitHub repo at a fixed commit and checked
 // against SHA-256 pins, so the server always runs exactly the reviewed code.
 // Run ./pin.sh <commit> to update.
-const ASSETS_REF = "a174cee8a97d3c1d60045a0422be7a4c9502d6ea";
-const PACKET_JS_SHA256 = "d6918288ea851ef666af62eea0f6e83586e0ff0bc054fb33f9765c9aa51289da";
+const ASSETS_REF = "673a0b8d4081cc772c58090927cd42e792a3ff28";
+const PACKET_JS_SHA256 = "849a698365ad16bd51702be0b3434f535d00473d87086997bb3fb82df9934740";
 const TEMPLATE_SHA256 = "1cb199af66fa5d65b3db7b2889b66654dcbbd831d43516b81a43c45766f06f37";
 const CONTRACT_JS_SHA256 = "dbbd4708d5697a4a15f62df0049476de0b6fd40e9356894d77421cdb02763371";
 const CONTRACT_PDF_SHA256 = "c569424b6a0c9985de9758cd977668728a634a3baa395346b78295c01f0ae8e3";
