@@ -192,6 +192,39 @@ function signedEmailHtml(o: { first: string; address: string; insurer: string; s
     ${para("Our team will keep you updated as your claim moves forward. " + CALL)}`, o.signatureHtml);
 }
 
+// Authorization only (the homeowner didn't sign the contingency agreement): same emails,
+// naming just the Third-Party Authorization.
+function signedAuthEmailHtml(o: { first: string; address: string; insurer: string; signatureHtml: string }) {
+  return shell("Your signed insurance authorization", `
+    ${para("Hi " + esc(o.first) + ",")}
+    ${para("Thank you. Your signed insurance authorization" + (o.address ? " for <b>" + esc(o.address) + "</b>" : "") + " is attached for your records.")}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:#F6F8FB;border:1px solid #E3E7EE;border-radius:8px">
+      <tr><td style="padding:14px 16px;${FONT}font-size:14px;line-height:1.6;color:#1F2937">
+        <div style="font-weight:bold;color:#0F1E3A;margin-bottom:4px">Attached: your signed Third-Party Authorization (PDF)</div>
+        &bull; Page 1 &mdash; Third-Party Authorization${o.insurer ? " for " + esc(o.insurer) : ""}<br>
+        &bull; Page 2 &mdash; Electronic signature record
+      </td></tr>
+    </table>
+    ${para("It lets your insurance company discuss your claim with StormShield Pro Roofing. It is not a contract, and you can revoke it in writing at any time. " + CALL)}`, o.signatureHtml);
+}
+function linkAuthEmailHtml(o: { first: string; address: string; insurer: string; rep: string; url: string; expires: string; signatureHtml: string }) {
+  return shell("Your insurance authorization is ready to sign", `
+    ${para("Hi " + esc(o.first) + ",")}
+    ${para((o.rep ? esc(o.rep) + " with StormShield Pro Roofing has" : "StormShield Pro Roofing has") + " prepared an insurance authorization" + (o.address ? " for <b>" + esc(o.address) + "</b>" : "") + ". You can review and sign it on your phone or computer &mdash; it takes about a minute.")}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:#F6F8FB;border:1px solid #E3E7EE;border-radius:8px">
+      <tr><td style="padding:14px 16px;${FONT}font-size:14px;line-height:1.6;color:#1F2937">
+        <div style="font-weight:bold;color:#0F1E3A;margin-bottom:4px">What you&rsquo;ll sign</div>
+        &bull; Third-Party Authorization${o.insurer ? " for " + esc(o.insurer) : ""}<br>
+        <span style="color:#4B5563">It lets your insurance company discuss your claim with us. It is not a contract.</span>
+      </td></tr>
+    </table>
+    <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 14px"><tr><td align="center" bgcolor="#2563EB" style="border-radius:8px">
+      <a href="${esc(o.url)}" style="display:inline-block;padding:14px 28px;${FONT}font-size:16px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:8px">Review &amp; sign</a>
+    </td></tr></table>
+    <p style="margin:0 0 20px;${FONT}font-size:13px;line-height:1.5;color:#4B5563">This is a private link just for you${o.expires ? " and works until <b>" + esc(o.expires) + "</b>" : ""}. Please don&rsquo;t forward it.</p>
+    ${para(CALL)}`, o.signatureHtml);
+}
+
 // Before signing: a button to the homeowner's private signing link.
 function linkEmailHtml(o: { first: string; address: string; insurer: string; rep: string; url: string; expires: string; signatureHtml: string }) {
   return shell("Your claim paperwork is ready to sign", `
@@ -276,6 +309,12 @@ Deno.serve(async (req) => {
       if (linkIsContract) {
         subject = `Please sign: your StormShield roofing contract${f.street ? " — " + f.street : ""}`;
         content = linkContractHtml({ first: nameOf(f), address: addressOf(f), rep: link.rep_name || "", url, expires: fmtDay(link.expires_at), signatureHtml: signature });
+      } else if (f.auth_only === true) {
+        subject = `Please sign: your StormShield insurance authorization${f.street ? " — " + f.street : ""}`;
+        content = linkAuthEmailHtml({
+          first: nameOf(f), address: addressOf(f), insurer: f.insurance_company || "", rep: link.rep_name || "",
+          url, expires: fmtDay(link.expires_at), signatureHtml: signature,
+        });
       } else {
         subject = `Please sign: your StormShield claim paperwork${f.street ? " — " + f.street : ""}`;
         content = linkEmailHtml({
@@ -300,6 +339,9 @@ Deno.serve(async (req) => {
       if (isContract) {
         subject = `Your signed roofing contract${f.street ? " — " + f.street : ""}`;
         content = signedContractHtml({ first: nameOf(f), address: addressOf(f), signatureHtml: signature });
+      } else if (body.auth_only === true) {
+        subject = `Your signed insurance authorization${f.street ? " — " + f.street : ""}`;
+        content = signedAuthEmailHtml({ first: nameOf(f), address: addressOf(f), insurer: f.insurance_company || "", signatureHtml: signature });
       } else {
         subject = `Your signed claim paperwork${f.street ? " — " + f.street : ""}`;
         content = signedEmailHtml({ first: nameOf(f), address: addressOf(f), insurer: f.insurance_company || "", signatureHtml: signature });

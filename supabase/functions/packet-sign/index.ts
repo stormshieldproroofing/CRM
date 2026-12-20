@@ -11,8 +11,8 @@ import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 // use) and the PDF templates are loaded from the GitHub repo at a fixed commit and checked
 // against SHA-256 pins, so the server always runs exactly the reviewed code.
 // Run ./pin.sh <commit> to update.
-const ASSETS_REF = "a174cee8a97d3c1d60045a0422be7a4c9502d6ea";
-const PACKET_JS_SHA256 = "d6918288ea851ef666af62eea0f6e83586e0ff0bc054fb33f9765c9aa51289da";
+const ASSETS_REF = "673a0b8d4081cc772c58090927cd42e792a3ff28";
+const PACKET_JS_SHA256 = "849a698365ad16bd51702be0b3434f535d00473d87086997bb3fb82df9934740";
 const TEMPLATE_SHA256 = "1cb199af66fa5d65b3db7b2889b66654dcbbd831d43516b81a43c45766f06f37";
 const CONTRACT_JS_SHA256 = "dbbd4708d5697a4a15f62df0049476de0b6fd40e9356894d77421cdb02763371";
 const CONTRACT_PDF_SHA256 = "c569424b6a0c9985de9758cd977668728a634a3baa395346b78295c01f0ae8e3";
@@ -118,7 +118,10 @@ Deno.serve(async (req) => {
     const state = linkState(l);
     if (state === "missing") return fail("This signing link isn't valid.", 404);
     const isContract = l.doc === "contract";
-    const docWord = isContract ? "contract" : "packet";
+    // A packet link made with "Authorization only": the homeowner signs just the
+    // Third-Party Authorization (no contingency agreement, no initials).
+    const authOnly = !isContract && !!l.fields && l.fields.auth_only === true;
+    const docWord = isContract ? "contract" : authOnly ? "authorization" : "packet";
     if (state !== "open") return fail(state === "signed" ? `This ${docWord} was already signed.` : "This signing link is no longer active.", 409);
 
     // Validate what the homeowner did on their phone.
@@ -131,6 +134,9 @@ Deno.serve(async (req) => {
     if (isContract) {
       if (initialed.supp !== true || initialed.terms !== true || !isPng(r.initials)) return fail("Please initial the supplements paragraph and the terms.");
       if (!str(r.homeownerName) || !isPng(sig.homeowner)) return fail("Please sign the contract.");
+    } else if (authOnly) {
+      if (!str(r.homeownerName) || !isPng(sig.homeowner)) return fail("Please sign the authorization.");
+      if (coowner && (!str(r.coownerName) || !isPng(sig.coowner))) return fail("The co-owner still needs to sign.");
     } else {
       const allInitialed = [0, 1, 2, 3, 4].every((i) => initialed[i] === true || initialed[String(i)] === true) && initialed.ded === true;
       if (!allInitialed || !isPng(r.initials)) return fail("Please initial every key term.");
@@ -145,7 +151,7 @@ Deno.serve(async (req) => {
     const clean = {
       consentAt: iso(r.consentAt),
       homeownerName: str(r.homeownerName), coowner, coownerName: coowner ? str(r.coownerName) : "",
-      initials: r.initials, initialed,
+      initials: authOnly ? undefined : r.initials, initialed: authOnly ? {} : initialed,
       sig: { homeowner: sig.homeowner, coowner: coowner ? sig.coowner : undefined }, // rep signature comes from the link only
       tpaApplied: { homeowner: !isContract, coowner },
       at: { homeowner: iso(at.homeowner), coowner: coowner ? iso(at.coowner) : undefined, sspr: l.rep_signed_at || l.created_at },
@@ -174,7 +180,7 @@ Deno.serve(async (req) => {
     const day = pk.fmtDate(signedAt).replace(/(\d+)\/(\d+)\/(\d+)/, "$3-$1-$2");
     const name = isContract
       ? `${safe(fields.customer) || "Homeowner"} - ${safe(fields.street) || "Property"} - Contract (signed) - ${day}.pdf`
-      : `${safe(fields.name) || "Homeowner"} - ${safe(fields.street) || "Property"} - Claim Packet (signed) - ${day}.pdf`;
+      : `${safe(fields.name) || "Homeowner"} - ${safe(fields.street) || "Property"} - ${authOnly ? "Authorization" : "Claim Packet"} (signed) - ${day}.pdf`;
     const kind = isContract ? "signed_contract" : "packet";
     const path = `${l.job_id}/${kind}/${Date.now()}-${name.replace(/[^\w.\-]+/g, "_")}`;
 
@@ -195,6 +201,7 @@ Deno.serve(async (req) => {
       method: "remote", at: signedAt.toISOString(), cancelBy: out.cancelBy ? out.cancelBy.toISOString() : null, sha256: out.hash,
       homeowner: { name: clean.homeownerName }, coowner: coowner ? { name: clean.coownerName } : null,
       rep: { name: l.rep_name, user: l.created_by }, consentAt: clean.consentAt, file: { name, path }, linkId: l.id,
+      ...(isContract ? {} : { authOnly }),   // which packet was signed: full, or the authorization only
     };
     await sb.from("packet_links").update({
       signed_path: path, signed_summary: summary,
@@ -224,7 +231,7 @@ Deno.serve(async (req) => {
         const er = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/packet-email", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") },
-          body: JSON.stringify({ doc: l.doc || "packet", job_id: l.job_id, path, to: copyTo, cancelBy: out.cancelBy ? out.cancelBy.toISOString() : null }),
+          body: JSON.stringify({ doc: l.doc || "packet", job_id: l.job_id, path, to: copyTo, cancelBy: out.cancelBy ? out.cancelBy.toISOString() : null, auth_only: authOnly }),
         });
         const eo = await er.json().catch(() => ({}));
         if (eo.ok) emailedTo = copyTo;
